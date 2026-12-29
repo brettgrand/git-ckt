@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from git_ckt import git
+from git_ckt.commands.derive import PARENT_REMOTE
 from git_ckt.series import SNAP_TYPE, Series
 
 HEADERS = ("TREE", "BRANCH", "AHEAD", "BEHIND", "CHANGES", "SHARES", "NOTES")
@@ -48,6 +49,11 @@ def _describe(root: Path, tree: Path, all_lenders: set[Path], series: Series) ->
         return (str(name), NONE, NONE, NONE, NONE, shares, ",".join([*notes, "broken"]))
 
     status = git.status(tree)
+    ahead, behind = status.ahead, status.behind
+    if ahead is None:
+        # Without an upstream branch, show how a derived kernel compares with its parent.
+        parent = git.ahead_behind(tree, f"refs/remotes/{PARENT_REMOTE}/{status.branch}")
+        ahead, behind = parent or (None, None)
     if git.has_unpushed_commits(tree):
         notes.append("unpushed")
     if status.stashes:
@@ -55,8 +61,8 @@ def _describe(root: Path, tree: Path, all_lenders: set[Path], series: Series) ->
     return (
         str(name),
         status.branch,
-        NONE if status.ahead is None else str(status.ahead),
-        NONE if status.behind is None else str(status.behind),
+        NONE if ahead is None else str(ahead),
+        NONE if behind is None else str(behind),
         str(status.changes),
         shares,
         ",".join(notes) or NONE,

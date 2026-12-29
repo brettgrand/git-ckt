@@ -4,6 +4,7 @@ import pytest
 import yaml
 
 from git_ckt import git, series
+from git_ckt.commands.derive import create_derived
 
 
 @pytest.fixture
@@ -479,7 +480,7 @@ def test_status(status, update, clone, linux, tmp_path):
         "linux/snaps/pc-kernel": ["master-next", "0", "0", "0", "-", "-"],
         "linux/snaps/pi-kernel": ["main", "0", "1", "0", "-", "-"],
         "linux-amd-embedded/linux": ["master-next", "0", "0", "0", "linux/linux", "-"],
-        "linux-new/linux": ["master-next", "-", "-", "1", "linux/linux", "derived"],
+        "linux-new/linux": ["master-next", "0", "0", "1", "linux/linux", "derived"],
     }
 
 
@@ -550,3 +551,62 @@ def test_status_without_clones(update, monkeypatch):
     code, out, err = update("status", "resolute")
     assert (code, out) == (0, "")
     assert "No matching trees in" in err
+
+
+def test_fetch_includes_derived(update, linux, tmp_path):
+    root = tmp_path / "cwd/resolute"
+    remote = str(tmp_path / "remotes/linux")
+    project = str(tmp_path / "project")
+    update("derive", "resolute", "linux", "a-new", "--origin", remote)
+    # Derived from a derived one, and sorting before it.
+    git.run("clone", "--bare", remote, project)
+    create_derived(root / "linux-a-new/linux", root / "linux-a/linux", origin=project)
+    git.run("switch", "master-next", cwd=tmp_path / "remotes/linux")
+    new = commit(tmp_path / "remotes/linux", "new")
+
+    code, _, err = update("fetch", "resolute")
+    assert code == 0
+    order = [line.split()[-1] for line in err.splitlines() if line.startswith("Fetch ")]
+    assert order == [f"resolute/{n}/linux" for n in ("linux", "linux-a-new", "linux-a")]
+    for name in ("linux-a-new", "linux-a"):
+        path = root / name / "linux"
+        assert git.run("rev-parse", "parent/master-next", cwd=path) == new
+        assert git.run("rev-parse", "HEAD", cwd=path) != new
+    # From its own repository too.
+    git.run("rev-parse", "--verify", "origin/master-next", cwd=root / "linux-a/linux")
+
+
+def test_fetch_only_a_derived_kernel(update, linux, tmp_path):
+    update("derive", "resolute", "linux", "new")
+    for args in (("new",), ("linux-new", "--packages", "linux")):
+        code, _, err = update("fetch", "resolute", *args)
+        assert code == 0
+        assert "Fetched 1 of 1 repositories." in err
+    assert update("fetch", "resolute", "bogus")[0] == 1
+    assert update("pull", "resolute", "new")[0] == 1
+
+
+def test_fetch_tree_without_remotes(update, linux, tmp_path):
+    git.run("init", str(tmp_path / "cwd/resolute/linux-mine/linux"))
+    assert update("fetch", "resolute")[0] == 0
+
+
+def test_status_compares_derived_kernel_with_parent(status, update, linux, tmp_path):
+    update("derive", "resolute", "linux", "new")
+    path = tmp_path / "cwd/resolute/linux-new/linux"
+    commit(path, "one")
+    commit(path, "two")
+    git.run("switch", "master-next", cwd=tmp_path / "remotes/linux")
+    commit(tmp_path / "remotes/linux", "parent work")
+    update("fetch", "resolute", "new")
+    assert status("new")["linux-new/linux"][:3] == ["master-next", "2", "1"]
+
+    # An upstream branch of its own comes first.
+    git.run("init", "--bare", str(tmp_path / "project"))
+    git.run("remote", "add", "origin", str(tmp_path / "project"), cwd=path)
+    git.run("push", "-u", "origin", "master-next", cwd=path)
+    assert status("new")["linux-new/linux"][:3] == ["master-next", "0", "0"]
+
+    git.run("switch", "-c", "topic", cwd=path)
+    git.run("update-ref", "refs/remotes/parent/topic/one", "HEAD", cwd=path)
+    assert status("new")["linux-new/linux"][:3] == ["topic", "-", "-"]

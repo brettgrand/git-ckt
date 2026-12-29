@@ -45,8 +45,9 @@ def _quiet_flag() -> list[str]:
     return ["--quiet"] if output.is_quiet() else []
 
 
-def fetch(path: Path) -> bool:
-    return run_visibly("fetch", *_quiet_flag(), cwd=path)
+def fetch(path: Path, *, all_remotes: bool = False) -> bool:
+    all_flag = ["--all"] if all_remotes else []
+    return run_visibly("fetch", *all_flag, *_quiet_flag(), cwd=path)
 
 
 def pull(path: Path) -> bool:
@@ -142,6 +143,19 @@ def status(path: Path) -> Status:
             case _:
                 result.changes += 1
     return result
+
+
+def ahead_behind(path: Path, ref: str) -> tuple[int, int] | None:
+    """Return how many commits HEAD is ahead of and behind a ref, or None without that ref."""
+    # The pattern also matches refs below it, such as topic/one for topic.
+    if ref not in run("for-each-ref", "--format=%(refname)", ref, cwd=path).splitlines():
+        return None
+    ahead, behind = run("rev-list", "--left-right", "--count", f"HEAD...{ref}", cwd=path).split()
+    return int(ahead), int(behind)
+
+
+def remotes(path: Path) -> list[str]:
+    return run("remote", cwd=path).splitlines()
 
 
 def has_unpushed_commits(path: Path) -> bool:

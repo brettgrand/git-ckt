@@ -182,3 +182,14 @@ def test_failure_leaves_nothing_behind(ckt, parent, tmp_path, monkeypatch):
     monkeypatch.setattr(git, "run_visibly", lambda *args, **kwargs: False)
     assert ckt("derive", "trees/parent", "child")[0] == 1
     assert not (tmp_path / "child").exists()
+
+
+def test_derive_from_derived_without_origin(ckt, parent, tmp_path):
+    ckt("derive", "trees/parent", "one")
+    assert ckt("derive", "one", "two")[0] == 0
+    one, two = tmp_path / "one", tmp_path / "two"
+    assert remotes(two) == remotes(one)
+    assert refs(two, "refs/remotes") == refs(one, "refs/remotes") != ""
+    head = git.run("symbolic-ref", "refs/remotes/parent/HEAD", cwd=two)
+    assert head == "refs/remotes/parent/master-next"
+    git.run("fetch", "parent", cwd=two)

@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Iterable
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated
 
@@ -16,7 +17,7 @@ from git_ckt.commands.common import (
     run_on_clones,
     split_list,
 )
-from git_ckt.commands.derive import create_derived
+from git_ckt.commands.derive import PARENT_REMOTE, create_derived
 from git_ckt.errors import CktError, SeriesNotFoundError
 from git_ckt.series import MAIN_TYPE, Package, Series, Source, load_series
 
@@ -153,9 +154,15 @@ def fetch(
     output_path: ClonedPath = None,
     series_file: SeriesFile = None,
 ) -> None:
-    """Fetch the remote branches of cloned kernels, leaving local branches alone."""
-    targets = _find_clones("fetch", series_name, kernels, packages, output_path, series_file)
-    run_on_clones("fetch", "Fetched", git.fetch, targets)
+    """Fetch the remote branches of cloned and derived kernels.
+
+    Local branches are left alone. Derived kernels are fetched from all of their
+    remotes, including the one of their parent.
+    """
+    targets = _find_clones(
+        "fetch", series_name, kernels, packages, output_path, series_file, include_derived=True
+    )
+    run_on_clones("fetch", "Fetched", _fetch, targets)
 
 
 @app.command()
@@ -239,7 +246,8 @@ def status(
 ) -> None:
     """Show the state of cloned and derived kernels.
 
-    AHEAD and BEHIND compare with the upstream branch, as of the last fetch.
+    AHEAD and BEHIND compare with the upstream branch, as of the last fetch. For
+    a derived kernel without one, they compare with the same branch of its parent.
     CHANGES counts changed and untracked files. SHARES is the tree whose objects
     are used, which has to stay in place.
 
@@ -272,6 +280,30 @@ def status(
     )
 
 
+def _fetch(path: Path) -> bool:
+    # By default, git only fetches from one remote.
+    remotes = git.remotes(path)
+    return git.fetch(path, all_remotes=PARENT_REMOTE in remotes or "origin" not in remotes)
+
+
+def _add_derived(series: Series, root: Path) -> Series:
+    """Return the series with the kernels on disk that are not a part of it."""
+    packages: dict[str, list[Package]] = {}
+    parents: dict[str, list[tuple[str, str]]] = {}
+    for tree in tree_status.find_trees(root):
+        kernel_name, package_type, *_ = tree.relative_to(root).parts
+        if kernel_name in series.sources:
+            continue
+        packages.setdefault(kernel_name, []).append(Package(tree.name, package_type, None, None))
+        parents.setdefault(kernel_name, []).extend(
+            (series.name, lender.relative_to(root.resolve()).parts[0])
+            for lender in git.lenders(tree)
+            if lender.is_relative_to(root.resolve())
+        )
+    derived = {name: Source(name, packages[name], parents[name]) for name in packages}
+    return replace(series, sources=series.sources | derived)
+
+
 def _find_clones(
     verb: str,
     series_name: str,
@@ -279,11 +311,15 @@ def _find_clones(
     packages: str | None,
     output_path: Path | None,
     series_file: Path | None,
+    *,
+    include_derived: bool = False,
 ) -> list[Path]:
     """Return the existing clones that match the arguments of a command."""
     series = _load_series(series_name, series_file)
     root = output_path or _default_root(series_name, series)
     types = split_list(packages) if packages is not None else None
+    if include_derived:
+        series = _add_derived(series, root)
     sources = map(series.find_source, kernels) if kernels else series.sources.values()
 
     targets: dict[Path, Package] = {}

@@ -63,7 +63,9 @@ Both work on what is already cloned, and update all of it if no kernel is given:
     git ckt kernel fetch resolute                         # everything cloned for resolute
     git ckt kernel pull . linux aws --packages linux      # two kernel trees, from inside resolute
 
-`fetch` only updates the remote-tracking branches. `pull` also fast-forwards the
+`fetch` only updates the remote-tracking branches. It includes
+[derived kernels](#starting-a-new-kernel), and fetches those from all of their
+remotes, so `parent` is up to date too. `pull` skips derived kernels. It also fast-forwards the
 branch that is checked out. It never merges or rebases, so a branch that has
 diverged, for example because the remote was rebased, is reported and left
 unchanged. A failure in one repository does not stop the others.
@@ -78,9 +80,10 @@ This lists the trees in a series directory, including derived kernels:
 
     TREE                    BRANCH       AHEAD  BEHIND  CHANGES  SHARES       NOTES
     linux/linux             master-next  0      12      0        -            shared
-    linux-new-kernel/linux  master-next  -      -       3        linux/linux  derived,unpushed
+    linux-new-kernel/linux  master-next  2      12      3        linux/linux  derived,unpushed
 
-- `AHEAD` and `BEHIND` compare with the upstream branch as of the last fetch.
+- `AHEAD` and `BEHIND` compare with the upstream branch as of the last fetch. For
+  a derived kernel without one, they compare with the same branch of `parent`.
 - `CHANGES` counts changed and untracked files.
 - `SHARES` is the tree whose [objects are shared](#shared-objects).
 - `NOTES`:
@@ -107,8 +110,10 @@ series directory:
 It works like [`git ckt derive`](#deriving-a-new-tree): the new tree shares the
 objects of its parent, `origin` is the repository of the new kernel, and the
 remote `parent` follows the repository of the parent kernel. Only the kernel tree
-is created, not the other packages. As the new kernel is not in
-`kernel-series.yaml`, `kernel fetch` and `kernel pull` do not update it.
+is created, not the other packages.
+
+To follow the parent kernel, update `parent` with `kernel fetch`, and then merge or
+rebase onto `parent/<branch>` yourself.
 
 ### Upstream repositories
 
@@ -157,7 +162,8 @@ in the parent. From then on the two are separate, except for the
 with `git remote add origin <url>`. Push the first time with
 `git push -u origin <branch>`.
 
-The `origin` of the parent becomes the remote `parent`. Use it to follow the
+The `origin` of the parent, or its own `parent` if it has no `origin`, becomes the
+remote `parent`. Use it to follow the
 parent, for example with `git fetch parent`. Pushing to it is disabled.
 
 Use `--keep-remotes` to work on the same project as the parent instead, with the

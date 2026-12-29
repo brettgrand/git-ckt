@@ -97,8 +97,10 @@ def _create(
         # The new branch gets no upstream, as "git push" would go there.
         if origin:
             git.run("remote", "add", "--", "origin", origin, cwd=path)
-        _add_parent_remote(parent, path)
-        _copy_refs(parent, path, "refs/remotes/origin/", f"refs/remotes/{PARENT_REMOTE}/")
+        # A derived parent may have no repository of its own yet, but it has a parent too.
+        source = "origin" if "origin" in git.remotes(parent) else PARENT_REMOTE
+        _add_parent_remote(parent, path, source)
+        _copy_refs(parent, path, f"refs/remotes/{source}/", f"refs/remotes/{PARENT_REMOTE}/")
     _copy_refs(parent, path, "refs/tags/", "refs/tags/")
 
     checkout = ["--no-track", "-B", branch, commit] if branch else ["--detach", commit]
@@ -106,15 +108,16 @@ def _create(
         raise CktError(f"cannot check out {commit} in {path}")
 
 
-def _add_parent_remote(parent: Path, path: Path) -> None:
-    """Add the "origin" of the parent under another name, without a way to push to it."""
-    config = [(k, v) for k, v in git.local_config(parent) if k.startswith("remote.origin.")]
+def _add_parent_remote(parent: Path, path: Path, source: str) -> None:
+    """Add a remote of the parent as PARENT_REMOTE, without a way to push to it."""
+    prefix = f"remote.{source}."
+    config = [(k, v) for k, v in git.local_config(parent) if k.startswith(prefix)]
     for key, value in config:
-        setting = key.removeprefix("remote.origin.")
+        setting = key.removeprefix(prefix)
         if setting in ("push", "pushurl"):
             continue
         if setting == "fetch":
-            value = value.replace(":refs/remotes/origin/", f":refs/remotes/{PARENT_REMOTE}/")
+            value = value.replace(f":refs/remotes/{source}/", f":refs/remotes/{PARENT_REMOTE}/")
         git.run("config", "--add", f"remote.{PARENT_REMOTE}.{setting}", value, cwd=path)
     if config:
         git.run("config", f"remote.{PARENT_REMOTE}.pushurl", NO_PUSH_URL, cwd=path)
