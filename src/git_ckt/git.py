@@ -93,6 +93,11 @@ def can_reference(path: Path) -> bool:
     ) == "false"
 
 
+def borrows_objects(path: Path) -> bool:
+    """Whether the repository at path depends on the objects of another one."""
+    return (path / ".git/objects/info/alternates").exists()
+
+
 def keep_unreachable_objects(path: Path) -> None:
     """Stop automatic gc from deleting objects that other clones may borrow."""
     run("config", "gc.pruneExpire", "never", cwd=path)

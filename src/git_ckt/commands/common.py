@@ -3,8 +3,18 @@
 from collections.abc import Callable
 from pathlib import Path
 
-from git_ckt import output
+from git_ckt import git, output
 from git_ckt.errors import CktError
+
+# The upstream kernel tree, as cloned by "git ckt upstream clone linux torvalds/linux".
+UPSTREAM_DIRECTORY = Path("upstream")
+MAINLINE = Path("linux/torvalds/linux")
+
+
+def prepare_reference(reference: Path, path: Path) -> None:
+    """Get a repository ready to lend its objects to a new clone at path."""
+    output.info(f"Sharing objects of {reference} with {path}.")
+    git.keep_unreachable_objects(reference)
 
 
 def run_on_clones(

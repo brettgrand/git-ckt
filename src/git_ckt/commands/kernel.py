@@ -7,7 +7,12 @@ from typing import Annotated
 import typer
 
 from git_ckt import git, output
-from git_ckt.commands.common import run_on_clones
+from git_ckt.commands.common import (
+    MAINLINE,
+    UPSTREAM_DIRECTORY,
+    prepare_reference,
+    run_on_clones,
+)
 from git_ckt.errors import CktError, SeriesNotFoundError
 from git_ckt.series import MAIN_TYPE, Package, Series, Source, load_series
 
@@ -99,7 +104,7 @@ def clone(
         typer.Option(
             "--standalone",
             help="Clone kernel trees in full, instead of sharing objects with a parent kernel "
-            "that is already cloned.",
+            "or upstream tree that is already cloned.",
         ),
     ] = False,
     series_file: SeriesFile = None,
@@ -245,9 +250,14 @@ def _select_packages(source: Source, types: list[str] | None) -> list[Package]:
 
 
 def _find_reference(series: Series, source: Source, root: Path) -> Path | None:
-    """Return the kernel tree of the nearest ancestor that is already cloned."""
-    for ancestor in series.ancestors(source):
-        path = root / ancestor.name / MAIN_TYPE
+    """Return the nearest kernel tree that is already cloned and has common history.
+
+    That is an ancestor in the series, or else mainline in an upstream directory
+    next to the series directory.
+    """
+    candidates = [root / ancestor.name / MAIN_TYPE for ancestor in series.ancestors(source)]
+    candidates.append(root.resolve().parent / UPSTREAM_DIRECTORY / MAINLINE)
+    for path in candidates:
         if git.can_reference(path):
             return path
     return None
@@ -263,6 +273,5 @@ def _clone_package(package: Package, path: Path, reference: Path | None) -> None
     else:
         output.verbose(f"No push repository defined for {package.name}.")
     if reference:
-        output.info(f"Sharing objects of {reference} with {path}.")
-        git.keep_unreachable_objects(reference)
+        prepare_reference(reference, path)
     git.clone(repo.url, path, branch=repo.branch, config=config, reference=reference)

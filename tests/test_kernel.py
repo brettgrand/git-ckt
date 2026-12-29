@@ -157,6 +157,23 @@ def test_standalone(clone, tmp_path):
     assert "pruneexpire" not in git.run("config", "--list", "--local", cwd=root / "linux/linux")
 
 
+@pytest.mark.parametrize("inside", [False, True])
+def test_shares_with_upstream_without_a_parent(clone, tmp_path, monkeypatch, inside):
+    mainline = tmp_path / "cwd/upstream/linux/torvalds/linux"
+    git.run("clone", str(tmp_path / "remotes/linux"), str(mainline))
+    series_directory = tmp_path / "cwd/resolute"
+    if inside:
+        series_directory.mkdir()
+        monkeypatch.chdir(series_directory)
+    assert clone("." if inside else "resolute", "linux", "amd-embedded")[0] == 0
+    kernel = series_directory / "linux/linux"
+    assert borrows_from(kernel) == [str(mainline / ".git/objects")]
+    assert borrows_from(series_directory / "linux-amd-embedded/linux") == [
+        str(kernel / ".git/objects")
+    ]
+    assert not borrows_from(series_directory / "linux/meta")
+
+
 def test_shallow_parent_is_not_shared(clone, tmp_path):
     parent = tmp_path / "cwd/resolute/linux/linux"
     git.run("clone", "--depth=1", f"file://{tmp_path}/remotes/amd", str(parent))

@@ -48,18 +48,7 @@ the codename and the kernel tree itself has the type `linux`. Snaps go into
     resolute/linux-amd-embedded/linux
 
 `origin` fetches from the `repo` field and pushes to `repo-push`, if there is one.
-Kernel trees are large, so a derived kernel such as `linux-aws` shares the
-objects of the nearest kernel it derives from in the same series, if that is
-already cloned under `<output>`. Parents are cloned first when you ask for both.
-A clone that shares objects needs its parent tree to stay intact:
-
-- Do not move or delete the parent tree.
-- Do not run `git gc --prune=now` or `git prune` in it. Automatic cleanup is safe,
-  as `gc.pruneExpire` is set to `never` in the parent.
-
-Use `--standalone` for full, independent clones. To make an existing clone
-independent, run `git repack -a -d` in it and then delete
-`.git/objects/info/alternates`.
+Kernel trees [share objects](#shared-objects) with related clones where possible.
 
 Directories that already exist on disk are skipped. Use `--series-file <path>` to
 read a local copy of `kernel-series.yaml`.
@@ -101,6 +90,28 @@ to `upstream`, for example `upstream/linux/torvalds/linux`.
 `pull` only fast-forwards, and updates everything cloned if no project or
 repository is given. `push` pushes the branch that is checked out, over SSH to
 `gitolite.kernel.org`, which needs a kernel.org account.
+
+### Shared objects
+
+Kernel trees are large, so a new clone shares the objects of a related one that
+is already on disk, and only downloads what is missing:
+
+- `kernel clone` uses the nearest kernel in the same series that the new one
+  derives from, for example `linux` for `linux-aws`. If there is none, it uses
+  `upstream/linux/torvalds/linux` next to the series directory.
+- `upstream clone` uses a repository under `<output>` that kernel.org lists as
+  having the same history, preferably `linux/torvalds/linux`.
+
+Within one command, the trees that others can share with are cloned first. A
+clone that shares objects needs the other tree to stay intact:
+
+- Do not move or delete the tree it shares with.
+- Do not run `git gc --prune=now` or `git prune` in it. Automatic cleanup is safe,
+  as `gc.pruneExpire` is set to `never` there.
+
+Use `--standalone` for full, independent clones. To make an existing clone
+independent, run `git repack -a -d` in it and then delete
+`.git/objects/info/alternates`.
 
 ## Development
 

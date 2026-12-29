@@ -8,8 +8,13 @@ from typing import Annotated
 
 import typer
 
-from git_ckt import git, output
-from git_ckt.commands.common import run_on_clones
+from git_ckt import git, korg, output
+from git_ckt.commands.common import (
+    MAINLINE,
+    UPSTREAM_DIRECTORY,
+    prepare_reference,
+    run_on_clones,
+)
 from git_ckt.errors import CktError
 
 FETCH_URL = "git://git.kernel.org/pub/scm"
@@ -37,7 +42,6 @@ OutputPath = Annotated[
         "--output", metavar="PATH", help="Directory that holds the clones.", show_default=True
     ),
 ]
-DEFAULT_OUTPUT = Path("upstream")
 
 
 @app.callback()
@@ -46,7 +50,19 @@ def upstream() -> None:
 
 
 @app.command()
-def clone(project: Project, repos: Repos, output_path: OutputPath = DEFAULT_OUTPUT) -> None:
+def clone(
+    project: Project,
+    repos: Repos,
+    output_path: OutputPath = UPSTREAM_DIRECTORY,
+    standalone: Annotated[
+        bool,
+        typer.Option(
+            "--standalone",
+            help="Clone in full, instead of sharing objects with a related repository "
+            "that is already cloned.",
+        ),
+    ] = False,
+) -> None:
     """Clone repositories into <output>/<project>/<repo>."""
     project = _clean(project)
     remote_directory = LINUX_PREFIX if project == LINUX_PROJECT else project
@@ -54,14 +70,28 @@ def clone(project: Project, repos: Repos, output_path: OutputPath = DEFAULT_OUTP
         output_path / project / repo: f"{remote_directory}/{repo}.git"
         for repo in map(_clean, repos)
     }
-    cloned = 0
-    for path, remote_path in targets.items():
-        if path.exists():
+    missing = [path for path in targets if not path.exists()]
+    for path in targets:
+        if path not in missing:
             output.warning(f"{path} already exists, skipping")
-            continue
-        push_url = f"{PUSH_URL}/{remote_path}"
-        git.clone(f"{FETCH_URL}/{remote_path}", path, config={"remote.origin.pushurl": push_url})
-        cloned += 1
+    # Mainline goes first, as the best one for the others to share objects with.
+    missing.sort(key=lambda path: path != output_path / MAINLINE)
+
+    # There is nothing to share with if this is the only clone.
+    can_share = len(missing) > 1 or (missing and any(_find_clones(output_path)))
+    fork_groups = _load_fork_groups() if can_share and not standalone else {}
+    for path in missing:
+        remote_path = targets[path]
+        reference = _find_reference(output_path, fork_groups, remote_path)
+        if reference:
+            prepare_reference(reference, path)
+        git.clone(
+            f"{FETCH_URL}/{remote_path}",
+            path,
+            config={"remote.origin.pushurl": f"{PUSH_URL}/{remote_path}"},
+            reference=reference,
+        )
+    cloned = len(missing)
     output.info(f"Cloned {cloned} of {len(targets)} repositories into {output_path.resolve()}.")
 
 
@@ -79,7 +109,7 @@ def pull(
             "Updates every clone of the project if omitted.",
         ),
     ] = None,
-    output_path: OutputPath = DEFAULT_OUTPUT,
+    output_path: OutputPath = UPSTREAM_DIRECTORY,
 ) -> None:
     """Fetch and fast-forward the current branches of clones.
 
@@ -96,7 +126,7 @@ def pull(
 
 
 @app.command()
-def push(project: Project, repos: Repos, output_path: OutputPath = DEFAULT_OUTPUT) -> None:
+def push(project: Project, repos: Repos, output_path: OutputPath = UPSTREAM_DIRECTORY) -> None:
     """Push the current branches of clones to kernel.org."""
     targets = _named_clones("push", output_path, project, repos)
     run_on_clones("push", "Pushed", git.push, targets)
@@ -109,6 +139,39 @@ def _clean(path: str) -> str:
     if not all(re.fullmatch(r"[\w.+~-]+", part) and part.strip(".") for part in parts):
         raise CktError(f'cannot use "{path}" as a repository path')
     return cleaned
+
+
+def _load_fork_groups() -> dict[str, str]:
+    try:
+        return korg.load_fork_groups()
+    except CktError as e:
+        # Sharing only saves time and space, so do without it.
+        output.warning(f"{e}: cloning in full")
+        return {}
+
+
+def _find_reference(root: Path, fork_groups: dict[str, str], remote_path: str) -> Path | None:
+    """Return an existing clone with the same history as a remote, preferably mainline."""
+    group = fork_groups.get(remote_path)
+    if group is None:
+        return None
+    candidates = [
+        path
+        for path in _find_clones(root)
+        if fork_groups.get(_remote_path(path)) == group
+        # Git limits how deeply clones can depend on each other, so keep it to one level.
+        and not git.borrows_objects(path)
+        and git.can_reference(path)
+    ]
+    mainline = root / MAINLINE
+    return mainline if mainline in candidates else next(iter(candidates), None)
+
+
+def _remote_path(path: Path) -> str:
+    """Return the path below pub/scm that a clone was made from."""
+    # The directory does not tell, as "kernel/git" is left out of it.
+    url = git.run("config", "--default", "", "remote.origin.url", cwd=path)
+    return url.removeprefix(f"{FETCH_URL}/")
 
 
 def _named_clones(verb: str, root: Path, project: str, repos: list[str]) -> list[Path]:
