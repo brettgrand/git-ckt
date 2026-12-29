@@ -7,6 +7,10 @@ class CktError(Exception):
     exit_code = 1
 
 
+class SeriesNotFoundError(CktError):
+    """A name matches no series in kernel-series.yaml."""
+
+
 class GitError(CktError):
     """A git command exited with a non-zero status."""
 

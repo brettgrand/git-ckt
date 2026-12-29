@@ -209,6 +209,33 @@ def test_snaps_only(clone, tmp_path):
     assert git.run("branch", "--show-current", cwd=snaps / "pi-kernel") == "main"
 
 
+@pytest.mark.parametrize("name", ["resolute", "26.04"])
+def test_series_from_current_directory(clone, tmp_path, monkeypatch, name):
+    directory = tmp_path / "cwd" / name
+    directory.mkdir()
+    monkeypatch.chdir(directory)
+    assert clone(".")[:2] == (0, "linux\nlinux-amd-embedded\n")
+    code, _, err = clone(".", "linux", "amd-embedded", "--packages", "linux")
+    assert code == 0
+    assert cloned(directory) == ["linux-amd-embedded/linux", "linux/linux"]
+    assert borrows_from(directory / "linux-amd-embedded/linux")
+    assert f"into {directory}." in err
+
+
+def test_series_from_current_directory_with_output(clone, tmp_path, monkeypatch):
+    directory = tmp_path / "cwd/resolute"
+    directory.mkdir()
+    monkeypatch.chdir(directory)
+    assert clone(".", "linux", "--packages", "meta", "--output", "../out")[0] == 0
+    assert cloned(tmp_path / "cwd") == ["out/linux/meta"]
+
+
+def test_current_directory_is_not_a_series(clone):
+    code, _, err = clone(".", "linux")
+    assert code == 1
+    assert 'the current directory "cwd" is not named after a series' in err
+
+
 def test_existing_clone_is_skipped(clone):
     clone("resolute", "linux", "--packages", "meta")
     code, _, err = clone("resolute", "linux")

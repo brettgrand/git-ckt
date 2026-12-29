@@ -32,6 +32,12 @@ or `--verbosity <level>`, which also accepts `debug` and `trace`.
     git ckt kernel clone 26.04 linux amd-embedded         # the leading "linux-" is optional
     git ckt kernel clone resolute linux --packages linux,meta
 
+Inside a directory named after a series, use `.` as the series to clone straight
+into that directory:
+
+    cd resolute
+    git ckt kernel clone . linux-aws                      # into ./linux-aws
+
 Each package goes into `<output>/<kernel>/<type>`, where `<output>` defaults to
 the codename and the kernel tree itself has the type `linux`. Snaps go into
 `<output>/<kernel>/snaps/<snap>`, and `--packages snaps` selects all of them:

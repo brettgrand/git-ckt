@@ -8,7 +8,7 @@ from typing import Any
 import yaml
 
 from git_ckt import output
-from git_ckt.errors import CktError
+from git_ckt.errors import CktError, SeriesNotFoundError
 
 KERNEL_SERIES_URL = "https://kernel.ubuntu.com/info/kernel-series.yaml"
 
@@ -104,7 +104,7 @@ def load_series(name: str, path: Path | None = None) -> Series:
         if codename and name in (version, codename):
             sources = record.get("sources") or {}
             return Series(version, codename, {k: _source(k, v or {}) for k, v in sources.items()})
-    raise CktError(f'cannot find series "{name}" in {location}')
+    raise SeriesNotFoundError(f'cannot find series "{name}" in {location}')
 
 
 def _source(name: str, record: dict[str, Any]) -> Source:

@@ -6,7 +6,7 @@ from typing import Annotated
 import typer
 
 from git_ckt import git, output
-from git_ckt.errors import CktError
+from git_ckt.errors import CktError, SeriesNotFoundError
 from git_ckt.series import MAIN_TYPE, Package, Series, Source, load_series
 
 app = typer.Typer(help="Work with the kernels of an Ubuntu series.", no_args_is_help=True)
@@ -14,7 +14,9 @@ app = typer.Typer(help="Work with the kernels of an Ubuntu series.", no_args_is_
 SeriesName = Annotated[
     str,
     typer.Argument(
-        metavar="series", help='Series version or codename, e.g. "26.04" or "resolute".'
+        metavar="series",
+        help='Series version or codename, e.g. "26.04" or "resolute", or "." to use the '
+        "name of the current directory.",
     ),
 ]
 
@@ -58,7 +60,8 @@ def clone(
         typer.Option(
             "--output",
             metavar="PATH",
-            help="Directory to clone into. Defaults to the series codename.",
+            help="Directory to clone into. Defaults to the series codename, or to the current "
+            'directory if the series is ".".',
         ),
     ] = None,
     standalone: Annotated[
@@ -72,7 +75,7 @@ def clone(
     series_file: SeriesFile = None,
 ) -> None:
     """Clone kernel source packages and snaps into <output>/<kernel>/<type>."""
-    series = load_series(series_name, series_file)
+    series = _load_series(series_name, series_file)
     if not kernels:
         for name in series.sources:
             typer.echo(name)
@@ -82,7 +85,7 @@ def clone(
 
     # Resolve everything first, so that a typo does not surface after a long clone.
     types = None if packages is None else [t.strip() for t in packages.split(",")]
-    root = output_path or Path(series.codename)
+    root = output_path or Path("." if series_name == "." else series.codename)
     # Parents go first, so that the kernels derived from them can share their objects.
     sources = sorted(map(series.find_source, kernels), key=lambda s: len(series.ancestors(s)))
     targets = {
@@ -101,7 +104,20 @@ def clone(
             reference = _find_reference(series, source, root)
         _clone_package(package, path, reference)
         cloned += 1
-    output.info(f"Cloned {cloned} of {len(targets)} repositories into {root}.")
+    output.info(f"Cloned {cloned} of {len(targets)} repositories into {root.resolve()}.")
+
+
+def _load_series(name: str, path: Path | None) -> Series:
+    if name != ".":
+        return load_series(name, path)
+    directory = Path.cwd().name
+    try:
+        return load_series(directory, path)
+    except SeriesNotFoundError as e:
+        raise CktError(
+            f'cannot use "." as the series: the current directory "{directory}" '
+            "is not named after a series"
+        ) from e
 
 
 def _select_packages(source: Source, types: list[str] | None) -> list[Package]:
