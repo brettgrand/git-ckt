@@ -67,7 +67,7 @@ def test_clone_urls_and_path(ckt, monkeypatch, tmp_path, project, repo, remote):
     monkeypatch.chdir(tmp_path)
     calls = []
     monkeypatch.setattr(
-        git, "clone", lambda url, path, config, reference: calls.append((url, path, config))
+        git, "clone", lambda url, path, config, **_: calls.append((url, path, config))
     )
     assert ckt("upstream", "clone", project, repo)[0] == 0
     [(url, path, config)] = calls
@@ -215,3 +215,56 @@ def test_load_fork_groups(monkeypatch):
     content = gzip.compress(json.dumps(manifest).encode())
     monkeypatch.setattr("urllib.request.urlopen", lambda url, timeout: io.BytesIO(content))
     assert korg.load_fork_groups() == {"a/b.git": "1", "a/old.git": "1"}
+
+
+@pytest.fixture
+def stable(server, tmp_path):
+    """A remote with branches a, b and c, each with a commit and a tag of its own."""
+    seed = tmp_path / "seed"
+    remote = str(server / "linux/kernel/git/stable/linux.git")
+    for name in ("a", "b", "c"):
+        git.run("switch", "-c", name, "master", cwd=seed)
+        commit(seed, name)
+        git.run(*IDENTITY, "tag", "-a", "-m", name, f"v{name}", cwd=seed)
+        git.run("push", remote, name, f"v{name}", cwd=seed)
+    git.run("switch", "master", cwd=seed)
+    return remote
+
+
+def refs(path, kind):
+    return git.run("for-each-ref", "--format=%(refname:lstrip=-1)", kind, cwd=path).split()
+
+
+def test_clone_some_branches(ckt, stable, tmp_path):
+    ckt("upstream", "clone", "linux", "torvalds/linux")
+    assert ckt("upstream", "clone", "linux", "stable/linux", "--branches", "b, a")[0] == 0
+    path = tmp_path / "cwd/upstream/linux/stable/linux"
+    assert git.run("branch", "--show-current", cwd=path) == "b"
+    assert git.run("rev-parse", "--abbrev-ref", "@{upstream}", cwd=path) == "origin/b"
+    assert refs(path, "refs/remotes") == ["a", "b"]
+    assert refs(path, "refs/tags") == ["va", "vb"]
+    assert borrows_from(path)
+
+    # Later updates are limited to the same branches.
+    seed = tmp_path / "seed"
+    git.run("switch", "a", cwd=seed)
+    new = commit(seed, "more")
+    git.run("push", stable, "a", cwd=seed)
+    assert ckt("upstream", "pull", "linux", "stable/linux")[0] == 0
+    assert head(path, "origin/a") == new
+    assert refs(path, "refs/remotes") == ["a", "b"]
+
+
+@pytest.mark.parametrize("branches", ["missing", "a,missing"])
+def test_clone_missing_branch(ckt, stable, tmp_path, branches):
+    code, _, err = ckt("upstream", "clone", "linux", "stable/linux", "--branches", branches)
+    assert code == 1
+    assert 'cannot find branch "missing" in linux/kernel/git/stable/linux.git' in err
+    assert not (tmp_path / "cwd/upstream/linux/stable/linux").exists()
+
+
+@pytest.mark.parametrize("branches", ["", "a,,b"])
+def test_clone_invalid_branches(ckt, stable, branches):
+    code, _, err = ckt("upstream", "clone", "linux", "stable/linux", "--branches", branches)
+    assert code == 1
+    assert "as a list of branches" in err

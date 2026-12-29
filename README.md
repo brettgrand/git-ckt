@@ -72,7 +72,7 @@ If you cloned with `--output <path>`, give the same path here.
 
 ### Upstream repositories
 
-    git ckt upstream clone <project> <repo>... [--output <path>]
+    git ckt upstream clone <project> <repo>... [--branches <name>,...] [--output <path>]
     git ckt upstream pull [<project> [<repo>...]] [--output <path>]
     git ckt upstream push <project> <repo>... [--output <path>]
 
@@ -87,6 +87,14 @@ rest, without `.git`. For the project `linux`, `kernel/git` is implied:
 Each repository goes into `<output>/<project>/<repo>`, where `<output>` defaults
 to `upstream`, for example `upstream/linux/torvalds/linux`.
 
+Some repositories have many branches with a lot of history of their own. Use
+`--branches` to fetch only some, and check out the first:
+
+    git ckt upstream clone linux stable/linux --branches linux-6.18.y,linux-6.12.y
+
+Later pulls stay limited to those. Use `git remote set-branches --add origin
+<branch>` in the clone to add another.
+
 `pull` only fast-forwards, and updates everything cloned if no project or
 repository is given. `push` pushes the branch that is checked out, over SSH to
 `gitolite.kernel.org`, which needs a kernel.org account.
@@ -98,7 +106,8 @@ is already on disk, and only downloads what is missing:
 
 - `kernel clone` uses the nearest kernel in the same series that the new one
   derives from, for example `linux` for `linux-aws`. If there is none, it uses
-  `upstream/linux/torvalds/linux` next to the series directory.
+  `upstream/linux/torvalds/linux` next to the series directory, or in the closest
+  directory above it that has one.
 - `upstream clone` uses a repository under `<output>` that kernel.org lists as
   having the same history, preferably `linux/torvalds/linux`.
 

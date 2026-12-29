@@ -157,6 +157,16 @@ def test_standalone(clone, tmp_path):
     assert "pruneexpire" not in git.run("config", "--list", "--local", cwd=root / "linux/linux")
 
 
+def test_finds_upstream_further_up(clone, tmp_path, monkeypatch):
+    mainline = tmp_path / "cwd/upstream/linux/torvalds/linux"
+    git.run("clone", str(tmp_path / "remotes/linux"), str(mainline))
+    (tmp_path / "cwd/ubuntu").mkdir()
+    monkeypatch.chdir(tmp_path / "cwd/ubuntu")
+    assert clone("resolute", "linux", "--packages", "linux")[0] == 0
+    kernel = tmp_path / "cwd/ubuntu/resolute/linux/linux"
+    assert borrows_from(kernel) == [str(mainline / ".git/objects")]
+
+
 @pytest.mark.parametrize("inside", [False, True])
 def test_shares_with_upstream_without_a_parent(clone, tmp_path, monkeypatch, inside):
     mainline = tmp_path / "cwd/upstream/linux/torvalds/linux"

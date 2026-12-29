@@ -12,6 +12,7 @@ from git_ckt.commands.common import (
     UPSTREAM_DIRECTORY,
     prepare_reference,
     run_on_clones,
+    split_list,
 )
 from git_ckt.errors import CktError, SeriesNotFoundError
 from git_ckt.series import MAIN_TYPE, Package, Series, Source, load_series
@@ -119,7 +120,7 @@ def clone(
         return
 
     # Resolve everything first, so that a typo does not surface after a long clone.
-    types = _split_types(packages)
+    types = split_list(packages) if packages is not None else None
     root = output_path or _default_root(series_name, series)
     # Parents go first, so that the kernels derived from them can share their objects.
     sources = _parents_first(series, map(series.find_source, kernels))
@@ -182,7 +183,7 @@ def _find_clones(
     """Return the existing clones that match the arguments of a command."""
     series = _load_series(series_name, series_file)
     root = output_path or _default_root(series_name, series)
-    types = _split_types(packages)
+    types = split_list(packages) if packages is not None else None
     sources = map(series.find_source, kernels) if kernels else series.sources.values()
 
     targets: dict[Path, Package] = {}
@@ -205,10 +206,6 @@ def _find_clones(
                 f'cannot {verb} package type "{package_type}": none cloned in {root.resolve()}'
             )
     return list(targets)
-
-
-def _split_types(packages: str | None) -> list[str] | None:
-    return None if packages is None else [t.strip() for t in packages.split(",")]
 
 
 def _default_root(series_name: str, series: Series) -> Path:
@@ -252,11 +249,13 @@ def _select_packages(source: Source, types: list[str] | None) -> list[Package]:
 def _find_reference(series: Series, source: Source, root: Path) -> Path | None:
     """Return the nearest kernel tree that is already cloned and has common history.
 
-    That is an ancestor in the series, or else mainline in an upstream directory
-    next to the series directory.
+    That is an ancestor in the series, or else mainline in the closest "upstream"
+    directory that is next to the series directory or further up.
     """
     candidates = [root / ancestor.name / MAIN_TYPE for ancestor in series.ancestors(source)]
-    candidates.append(root.resolve().parent / UPSTREAM_DIRECTORY / MAINLINE)
+    candidates += [
+        directory / UPSTREAM_DIRECTORY / MAINLINE for directory in root.resolve().parents
+    ]
     for path in candidates:
         if git.can_reference(path):
             return path

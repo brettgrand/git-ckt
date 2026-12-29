@@ -11,6 +11,11 @@ UPSTREAM_DIRECTORY = Path("upstream")
 MAINLINE = Path("linux/torvalds/linux")
 
 
+def split_list(value: str) -> list[str]:
+    """Split the value of a comma-separated option, dropping duplicates."""
+    return list(dict.fromkeys(item.strip() for item in value.split(",")))
+
+
 def prepare_reference(reference: Path, path: Path) -> None:
     """Get a repository ready to lend its objects to a new clone at path."""
     output.info(f"Sharing objects of {reference} with {path}.")

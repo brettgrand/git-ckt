@@ -14,6 +14,7 @@ from git_ckt.commands.common import (
     UPSTREAM_DIRECTORY,
     prepare_reference,
     run_on_clones,
+    split_list,
 )
 from git_ckt.errors import CktError
 
@@ -53,6 +54,15 @@ def upstream() -> None:
 def clone(
     project: Project,
     repos: Repos,
+    branches: Annotated[
+        str | None,
+        typer.Option(
+            "--branches",
+            metavar="NAME,...",
+            help='Fetch only these branches, e.g. "linux-6.18.y,linux-6.12.y", and check out '
+            "the first. Fetches every branch if omitted.",
+        ),
+    ] = None,
     output_path: OutputPath = UPSTREAM_DIRECTORY,
     standalone: Annotated[
         bool,
@@ -64,6 +74,9 @@ def clone(
     ] = False,
 ) -> None:
     """Clone repositories into <output>/<project>/<repo>."""
+    only_branches = split_list(branches) if branches is not None else []
+    if "" in only_branches:
+        raise CktError(f'cannot use "{branches}" as a list of branches')
     project = _clean(project)
     remote_directory = LINUX_PREFIX if project == LINUX_PROJECT else project
     targets = {
@@ -77,6 +90,12 @@ def clone(
     # Mainline goes first, as the best one for the others to share objects with.
     missing.sort(key=lambda path: path != output_path / MAINLINE)
 
+    for path in missing if only_branches else ():
+        found = git.remote_branches(f"{FETCH_URL}/{targets[path]}", only_branches)
+        for name in only_branches:
+            if name not in found:
+                raise CktError(f'cannot find branch "{name}" in {targets[path]}')
+
     # There is nothing to share with if this is the only clone.
     can_share = len(missing) > 1 or (missing and any(_find_clones(output_path)))
     fork_groups = _load_fork_groups() if can_share and not standalone else {}
@@ -89,6 +108,7 @@ def clone(
             f"{FETCH_URL}/{remote_path}",
             path,
             config={"remote.origin.pushurl": f"{PUSH_URL}/{remote_path}"},
+            only_branches=only_branches,
             reference=reference,
         )
     cloned = len(missing)

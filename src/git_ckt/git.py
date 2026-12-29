@@ -2,6 +2,7 @@
 
 import shlex
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
 from git_ckt import output
@@ -56,11 +57,19 @@ def push(path: Path) -> bool:
     return run_visibly("push", *_quiet_flag(), cwd=path)
 
 
+def remote_branches(url: str, names: Sequence[str]) -> set[str]:
+    """Return which of the named branches exist in a remote repository."""
+    refs = [f"refs/heads/{name}" for name in names]
+    lines = run("ls-remote", "--", url, *refs).splitlines()
+    return {line.split("\t")[1].removeprefix("refs/heads/") for line in lines}
+
+
 def clone(
     url: str,
     path: Path,
     *,
     branch: str | None = None,
+    only_branches: Sequence[str] = (),
     config: dict[str, str],
     reference: Path | None = None,
 ) -> None:
@@ -68,8 +77,14 @@ def clone(
 
     The config is set in the new repository before anything is fetched. With a
     reference, the new repository borrows objects from that one for good.
+
+    With only_branches, those are the only ones fetched, now and later on. The
+    first is checked out.
     """
     args = ["clone", *_quiet_flag()]
+    if only_branches:
+        branch = only_branches[0]
+        args.append("--single-branch")
     if branch:
         args.append(f"--branch={branch}")
     if reference:
@@ -78,6 +93,11 @@ def clone(
     args += ["--", url, str(path)]
     if not run_visibly(*args):
         raise CktError(f"cannot clone {url}")
+    if len(only_branches) > 1:
+        # A single-branch clone can only fetch the one, so add the others afterwards.
+        run("remote", "set-branches", "--add", "origin", *only_branches[1:], cwd=path)
+        if not fetch(path):
+            raise CktError(f"cannot fetch all branches of {path}: pull it to try again")
 
 
 def is_repository(path: Path) -> bool:
