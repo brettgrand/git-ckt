@@ -64,6 +64,23 @@ independent, run `git repack -a -d` in it and then delete
 Directories that already exist on disk are skipped. Use `--series-file <path>` to
 read a local copy of `kernel-series.yaml`.
 
+### Updating clones
+
+    git ckt kernel fetch <series> [<kernel>...] [--packages <type>,...] [--output <path>]
+    git ckt kernel pull <series> [<kernel>...] [--packages <type>,...] [--output <path>]
+
+Both work on what is already cloned, and update all of it if no kernel is given:
+
+    git ckt kernel fetch resolute                         # everything cloned for resolute
+    git ckt kernel pull . linux aws --packages linux      # two kernel trees, from inside resolute
+
+`fetch` only updates the remote-tracking branches. `pull` also fast-forwards the
+branch that is checked out. It never merges or rebases, so a branch that has
+diverged, for example because the remote was rebased, is reported and left
+unchanged. A failure in one repository does not stop the others.
+
+If you cloned with `--output <path>`, give the same path here.
+
 ## Development
 
     uv run pytest

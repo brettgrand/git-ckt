@@ -30,6 +30,28 @@ def run(*args: str, cwd: Path | None = None) -> str:
     return result.stdout.rstrip("\n")
 
 
+def run_visibly(*args: str, cwd: Path | None = None) -> bool:
+    """Run git with its output going to the user, and return whether it succeeded."""
+    output.debug(shlex.join(["git", *args]))
+    try:
+        return subprocess.run(["git", *args], cwd=cwd).returncode == 0
+    except OSError as e:
+        raise CktError(f"cannot run git: {e}") from e
+
+
+def _quiet_flag() -> list[str]:
+    return ["--quiet"] if output.is_quiet() else []
+
+
+def fetch(path: Path) -> bool:
+    return run_visibly("fetch", *_quiet_flag(), cwd=path)
+
+
+def pull(path: Path) -> bool:
+    """Fast-forward the current branch. Fails, changing nothing, if it has diverged."""
+    return run_visibly("pull", "--ff-only", *_quiet_flag(), cwd=path)
+
+
 def clone(
     url: str,
     path: Path,
@@ -43,22 +65,20 @@ def clone(
     The config is set in the new repository before anything is fetched. With a
     reference, the new repository borrows objects from that one for good.
     """
-    args = ["clone"]
-    if output.is_quiet():
-        args.append("--quiet")
+    args = ["clone", *_quiet_flag()]
     if branch:
         args.append(f"--branch={branch}")
     if reference:
         args.append(f"--reference={reference}")
     args += [f"--config={key}={value}" for key, value in config.items()]
     args += ["--", url, str(path)]
-    output.debug(shlex.join(["git", *args]))
-    try:
-        result = subprocess.run(["git", *args])
-    except OSError as e:
-        raise CktError(f"cannot run git: {e}") from e
-    if result.returncode != 0:
-        raise CktError(f"cannot clone {url} (exit status {result.returncode})")
+    if not run_visibly(*args):
+        raise CktError(f"cannot clone {url}")
+
+
+def is_repository(path: Path) -> bool:
+    """Whether path is the root of a working tree, not just somewhere inside one."""
+    return (path / ".git").exists()
 
 
 def can_reference(path: Path) -> bool:

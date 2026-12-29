@@ -275,3 +275,91 @@ def test_unreadable_series_file(ckt):
     code, _, err = ckt("kernel", "clone", "resolute", "--series-file", "/nonexistent")
     assert code == 1
     assert err.startswith("error: cannot read /nonexistent")
+
+
+IDENTITY = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+
+
+def commit(path, message):
+    git.run(*IDENTITY, "commit", "--allow-empty", "-m", message, cwd=path)
+    return git.run("rev-parse", "HEAD", cwd=path)
+
+
+@pytest.fixture
+def update(ckt, series_file):
+    def invoke(verb, name, *args):
+        return ckt("kernel", verb, name, *args, "--series-file", str(series_file))
+
+    return invoke
+
+
+@pytest.fixture
+def meta(clone, tmp_path):
+    """A clone of linux-meta that is one commit behind its remote: (path, old, new)."""
+    clone("resolute", "linux", "--packages", "meta,snaps")
+    path = tmp_path / "cwd/resolute/linux/meta"
+    return path, git.run("rev-parse", "HEAD", cwd=path), commit(tmp_path / "remotes/meta", "new")
+
+
+def heads(path):
+    return git.run("rev-parse", "HEAD", "@{upstream}", cwd=path).split()
+
+
+def test_fetch_leaves_local_branch(update, meta):
+    path, old, new = meta
+    code, _, err = update("fetch", "resolute")
+    assert code == 0
+    assert "Fetched 3 of 3 repositories." in err
+    assert heads(path) == [old, new]
+
+
+def test_pull_fast_forwards(update, meta):
+    path, _, new = meta
+    assert update("pull", "resolute")[0] == 0
+    assert heads(path) == [new, new]
+
+
+def test_update_from_series_directory(update, meta, monkeypatch):
+    path, _, new = meta
+    monkeypatch.chdir(path.parent.parent)
+    assert update("pull", ".", "linux", "--packages", "meta")[0] == 0
+    assert heads(path) == [new, new]
+
+
+def test_pull_leaves_diverged_branch_and_continues(update, meta, tmp_path, monkeypatch):
+    path, _, new = meta
+    # User settings must not turn the pull into a merge or rebase.
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "pull.rebase")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "true")
+    mine = commit(path, "mine")
+    snap_head = commit(tmp_path / "remotes/snaps", "new snap")
+    code, _, err = update("pull", "resolute")
+    assert code == 1
+    assert "Pulled 2 of 3 repositories." in err
+    assert "error: cannot pull resolute/linux/meta\n" in err
+    assert heads(path) == [mine, new]
+    assert snap_head in heads(path.parent / "snaps/pi-kernel")
+
+
+def test_update_with_output(update, clone, tmp_path):
+    clone("resolute", "linux", "--packages", "meta", "--output", "out")
+    assert update("fetch", "resolute", "--output", "out")[0] == 0
+
+
+@pytest.mark.parametrize("verb", ["fetch", "pull"])
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (("amd-embedded",), "linux-amd-embedded: not cloned in"),
+        (("linux", "--packages", "linux"), "linux (linux): not cloned in"),
+        (("--packages", "meta,mta"), 'package type "mta": none cloned in'),
+        (("--output", "elsewhere"), "no resolute kernels cloned in"),
+        (("bogus",), 'cannot find kernel "bogus"'),
+    ],
+)
+def test_update_errors(update, meta, verb, args, message):
+    code, _, err = update(verb, "resolute", *args)
+    assert code == 1
+    assert message in err
+    assert "repositories." not in err

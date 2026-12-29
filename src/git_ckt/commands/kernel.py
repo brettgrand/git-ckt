@@ -1,5 +1,6 @@
 """git ckt kernel <command>: act on the kernels of an Ubuntu series."""
 
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Annotated
 
@@ -26,6 +27,34 @@ SeriesFile = Annotated[
         "--series-file",
         metavar="PATH",
         help="Read a local kernel-series.yaml instead of the published one.",
+    ),
+]
+
+# Options of the commands that work on existing clones.
+ClonedKernels = Annotated[
+    list[str] | None,
+    typer.Argument(
+        metavar="kernels",
+        help='Kernels to update. The leading "linux-" is optional. '
+        "Updates every cloned kernel if omitted.",
+    ),
+]
+ClonedPackages = Annotated[
+    str | None,
+    typer.Option(
+        "--packages",
+        metavar="TYPE,...",
+        help='Package types to update, e.g. "linux,meta,snaps". '
+        "Updates every cloned package if omitted.",
+    ),
+]
+ClonedPath = Annotated[
+    Path | None,
+    typer.Option(
+        "--output",
+        metavar="PATH",
+        help='Directory that was given to "clone --output". Defaults to the series codename, '
+        'or to the current directory if the series is ".".',
     ),
 ]
 
@@ -84,10 +113,10 @@ def clone(
         return
 
     # Resolve everything first, so that a typo does not surface after a long clone.
-    types = None if packages is None else [t.strip() for t in packages.split(",")]
-    root = output_path or Path("." if series_name == "." else series.codename)
+    types = _split_types(packages)
+    root = output_path or _default_root(series_name, series)
     # Parents go first, so that the kernels derived from them can share their objects.
-    sources = sorted(map(series.find_source, kernels), key=lambda s: len(series.ancestors(s)))
+    sources = _parents_first(series, map(series.find_source, kernels))
     targets = {
         root / source.name / package.directory: (source, package)
         for source in sources
@@ -105,6 +134,95 @@ def clone(
         _clone_package(package, path, reference)
         cloned += 1
     output.info(f"Cloned {cloned} of {len(targets)} repositories into {root.resolve()}.")
+
+
+@app.command()
+def fetch(
+    series_name: SeriesName,
+    kernels: ClonedKernels = None,
+    packages: ClonedPackages = None,
+    output_path: ClonedPath = None,
+    series_file: SeriesFile = None,
+) -> None:
+    """Fetch the remote branches of cloned kernels, leaving local branches alone."""
+    targets = _find_clones("fetch", series_name, kernels, packages, output_path, series_file)
+    _update("fetch", "Fetched", git.fetch, targets)
+
+
+@app.command()
+def pull(
+    series_name: SeriesName,
+    kernels: ClonedKernels = None,
+    packages: ClonedPackages = None,
+    output_path: ClonedPath = None,
+    series_file: SeriesFile = None,
+) -> None:
+    """Fetch and fast-forward the current branches of cloned kernels.
+
+    Branches that have diverged from their remote are reported and left unchanged.
+    """
+    targets = _find_clones("pull", series_name, kernels, packages, output_path, series_file)
+    _update("pull", "Pulled", git.pull, targets)
+
+
+def _find_clones(
+    verb: str,
+    series_name: str,
+    kernels: list[str] | None,
+    packages: str | None,
+    output_path: Path | None,
+    series_file: Path | None,
+) -> list[Path]:
+    """Return the existing clones that match the arguments of a command."""
+    series = _load_series(series_name, series_file)
+    root = output_path or _default_root(series_name, series)
+    types = _split_types(packages)
+    sources = map(series.find_source, kernels) if kernels else series.sources.values()
+
+    targets: dict[Path, Package] = {}
+    for source in _parents_first(series, sources):
+        found = {
+            root / source.name / package.directory: package
+            for package in source.packages
+            if (types is None or package.type in types)
+            and git.is_repository(root / source.name / package.directory)
+        }
+        if kernels and not found:
+            wanted = f"{source.name} ({packages})" if types else source.name
+            raise CktError(f"cannot {verb} {wanted}: not cloned in {root.resolve()}")
+        targets |= found
+    if not targets and types is None:
+        raise CktError(f"cannot {verb}: no {series.codename} kernels cloned in {root.resolve()}")
+    for package_type in types or []:
+        if package_type not in {p.type for p in targets.values()}:
+            raise CktError(
+                f'cannot {verb} package type "{package_type}": none cloned in {root.resolve()}'
+            )
+    return list(targets)
+
+
+def _update(verb: str, done: str, action: Callable[[Path], bool], targets: list[Path]) -> None:
+    """Run an action on every clone, carrying on past failures and reporting them at the end."""
+    failed = []
+    for path in targets:
+        output.info(f"{verb.capitalize()} {path}")
+        if not action(path):
+            failed.append(path)
+    output.info(f"{done} {len(targets) - len(failed)} of {len(targets)} repositories.")
+    if failed:
+        raise CktError(f"cannot {verb} {', '.join(map(str, failed))}")
+
+
+def _split_types(packages: str | None) -> list[str] | None:
+    return None if packages is None else [t.strip() for t in packages.split(",")]
+
+
+def _default_root(series_name: str, series: Series) -> Path:
+    return Path("." if series_name == "." else series.codename)
+
+
+def _parents_first(series: Series, sources: Iterable[Source]) -> list[Source]:
+    return sorted(sources, key=lambda s: len(series.ancestors(s)))
 
 
 def _load_series(name: str, path: Path | None) -> Series:
