@@ -15,6 +15,9 @@ KERNEL_SERIES_URL = "https://kernel.ubuntu.com/info/kernel-series.yaml"
 # The main kernel tree is the one package in a source without a "type" field.
 MAIN_TYPE = "linux"
 
+# Snaps are listed apart from the packages and have no type of their own.
+SNAP_TYPE = "snaps"
+
 # The file is large and the C loader is many times faster, but it is optional in PyYAML.
 _Loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
@@ -32,12 +35,18 @@ class Package:
     repo: Repository | None
     repo_push: Repository | None
 
+    @property
+    def directory(self) -> str:
+        """Where the package belongs, relative to its source."""
+        # A source has at most one package of each type, but can have several snaps.
+        return f"{SNAP_TYPE}/{self.name}" if self.type == SNAP_TYPE else self.type
+
 
 @dataclass(frozen=True)
 class Source:
     name: str
-    packages: dict[str, Package]
-    """Packages by type."""
+    packages: list[Package]
+    """Source packages, followed by snaps."""
 
 
 @dataclass(frozen=True)
@@ -86,17 +95,24 @@ def load_series(name: str, path: Path | None = None) -> Series:
 
 
 def _source(name: str, record: dict[str, Any]) -> Source:
-    packages = {}
-    for package_name, fields in (record.get("packages") or {}).items():
-        fields = fields or {}
-        package_type = fields.get("type", MAIN_TYPE)
-        packages[package_type] = Package(
-            package_name,
-            package_type,
-            _repository(fields.get("repo")),
-            _repository(fields.get("repo-push")),
-        )
-    return Source(name, packages)
+    packages = [
+        _package(package_name, (fields or {}).get("type", MAIN_TYPE), fields or {})
+        for package_name, fields in (record.get("packages") or {}).items()
+    ]
+    snaps = [
+        _package(snap_name, SNAP_TYPE, fields or {})
+        for snap_name, fields in (record.get("snaps") or {}).items()
+    ]
+    return Source(name, packages + snaps)
+
+
+def _package(name: str, package_type: str, fields: dict[str, Any]) -> Package:
+    return Package(
+        name,
+        package_type,
+        _repository(fields.get("repo")),
+        _repository(fields.get("repo-push")),
+    )
 
 
 def _repository(record: list[str] | None) -> Repository | None:

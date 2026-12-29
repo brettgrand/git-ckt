@@ -50,7 +50,7 @@ def clone(
             "--packages",
             metavar="TYPE,...",
             help='Package types to clone, e.g. "linux,meta,signed", where "linux" is the '
-            "kernel tree itself. Clones every package if omitted.",
+            'kernel tree itself and "snaps" is all of its snaps. Clones everything if omitted.',
         ),
     ] = None,
     output_path: Annotated[
@@ -63,7 +63,7 @@ def clone(
     ] = None,
     series_file: SeriesFile = None,
 ) -> None:
-    """Clone kernel source packages into <output>/<kernel>/<type>."""
+    """Clone kernel source packages and snaps into <output>/<kernel>/<type>."""
     series = load_series(series_name, series_file)
     if not kernels:
         for name in series.sources:
@@ -76,7 +76,7 @@ def clone(
     types = None if packages is None else [t.strip() for t in packages.split(",")]
     root = output_path or Path(series.codename)
     targets = {
-        root / source.name / package.type: package
+        root / source.name / package.directory: package
         for source in map(series.find_source, kernels)
         for package in _select_packages(source, types)
     }
@@ -88,23 +88,24 @@ def clone(
             continue
         _clone_package(package, path)
         cloned += 1
-    output.info(f"Cloned {cloned} of {len(targets)} packages into {root}.")
+    output.info(f"Cloned {cloned} of {len(targets)} repositories into {root}.")
 
 
 def _select_packages(source: Source, types: list[str] | None) -> list[Package]:
     """Return the packages of the given types, or all that have a repository."""
-    available = {t: p for t, p in source.packages.items() if p.repo}
-    if not available:
+    cloneable = [p for p in source.packages if p.repo]
+    available = list(dict.fromkeys(p.type for p in cloneable))
+    if not cloneable:
         raise CktError(f"cannot clone {source.name}: no repositories defined")
     if types is None:
-        return list(available.values())
+        return cloneable
     for package_type in types:
         if package_type not in available:
             raise CktError(
                 f'cannot clone package type "{package_type}" of {source.name}: '
                 f"available types are {', '.join(available)}"
             )
-    return [available[t] for t in types]
+    return [p for p in cloneable if p.type in types]
 
 
 def _clone_package(package: Package, path: Path) -> None:

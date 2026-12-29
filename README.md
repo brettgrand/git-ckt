@@ -28,19 +28,21 @@ or `--verbosity <level>`, which also accepts `debug` and `trace`.
 [kernel-series.yaml](https://kernel.ubuntu.com/info/kernel-series.yaml).
 
     git ckt kernel clone resolute                         # list the available kernels
-    git ckt kernel clone resolute linux                   # all packages of the generic kernel
+    git ckt kernel clone resolute linux                   # everything for the generic kernel
     git ckt kernel clone 26.04 linux amd-embedded         # the leading "linux-" is optional
     git ckt kernel clone resolute linux --packages linux,meta
 
 Each package goes into `<output>/<kernel>/<type>`, where `<output>` defaults to
-the codename and the kernel tree itself has the type `linux`:
+the codename and the kernel tree itself has the type `linux`. Snaps go into
+`<output>/<kernel>/snaps/<snap>`, and `--packages snaps` selects all of them:
 
     resolute/linux/linux
     resolute/linux/meta
+    resolute/linux/snaps/pc-kernel
     resolute/linux-amd-embedded/linux
 
 `origin` fetches from the `repo` field and pushes to `repo-push`, if there is one.
-Packages that already exist on disk are skipped. Use `--series-file <path>` to
+Directories that already exist on disk are skipped. Use `--series-file <path>` to
 read a local copy of `kernel-series.yaml`.
 
 ## Development
