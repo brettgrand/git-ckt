@@ -79,3 +79,10 @@ Commands that act on a series belong in `src/git_ckt/commands/kernel.py`.
 - Run git through `git_ckt.git.run()`, which logs the command at debug level.
 - Raise `CktError("cannot ...")` for expected failures.
 - Print results to stdout, and messages through `git_ckt.output` (stderr).
+
+## License
+
+Copyright 2026 Canonical Ltd.
+
+Licensed under the GNU General Public License, version 3 only. See
+[LICENSE](LICENSE).
