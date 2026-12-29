@@ -20,6 +20,29 @@ Git intercepts `git ckt --help` and looks for a man page, so use `git ckt help`.
 Global flags go before the command: `--quiet`, `--brief` (default), `--verbose`,
 or `--verbosity <level>`, which also accepts `debug` and `trace`.
 
+### Cloning kernels
+
+    git ckt kernel clone <series> [<kernel>...] [--packages <type>,...] [--output <path>]
+
+`<series>` is a version or codename from
+[kernel-series.yaml](https://kernel.ubuntu.com/info/kernel-series.yaml).
+
+    git ckt kernel clone resolute                         # list the available kernels
+    git ckt kernel clone resolute linux                   # all packages of the generic kernel
+    git ckt kernel clone 26.04 linux amd-embedded         # the leading "linux-" is optional
+    git ckt kernel clone resolute linux --packages linux,meta
+
+Each package goes into `<output>/<kernel>/<type>`, where `<output>` defaults to
+the codename and the kernel tree itself has the type `linux`:
+
+    resolute/linux/linux
+    resolute/linux/meta
+    resolute/linux-amd-embedded/linux
+
+`origin` fetches from the `repo` field and pushes to `repo-push`, if there is one.
+Packages that already exist on disk are skipped. Use `--series-file <path>` to
+read a local copy of `kernel-series.yaml`.
+
 ## Development
 
     uv run pytest
@@ -29,6 +52,8 @@ To add a command, create `src/git_ckt/commands/<name>.py` with a plain typer
 function and register it in `src/git_ckt/cli.py`:
 
     app.command("<name>")(<module>.<function>)
+
+Commands that act on a series belong in `src/git_ckt/commands/kernel.py`.
 
 - Run git through `git_ckt.git.run()`, which logs the command at debug level.
 - Raise `CktError("cannot ...")` for expected failures.

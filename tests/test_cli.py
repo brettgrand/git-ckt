@@ -5,21 +5,6 @@ from git_ckt.errors import GitError
 from git_ckt.output import Verbosity
 
 
-@pytest.fixture
-def ckt(monkeypatch, capsys):
-    """Run git-ckt in-process and return (exit code, stdout, stderr)."""
-
-    def invoke(*args):
-        monkeypatch.setattr("sys.argv", ["git-ckt", *args])
-        with pytest.raises(SystemExit) as exc:
-            cli.main()
-        captured = capsys.readouterr()
-        return exc.value.code or 0, captured.out, captured.err
-
-    yield invoke
-    output.set_verbosity(Verbosity.BRIEF)
-
-
 def test_version(ckt):
     code, out, _ = ckt("version")
     assert code == 0
@@ -37,6 +22,12 @@ def test_help_for_command(ckt):
     code, out, _ = ckt("help", "version")
     assert code == 0
     assert "git ckt version" in out
+
+
+def test_help_for_nested_command(ckt):
+    code, out, _ = ckt("help", "kernel", "clone")
+    assert code == 0
+    assert "--packages" in out
 
 
 def test_unknown_command(ckt):

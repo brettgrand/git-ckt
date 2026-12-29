@@ -30,6 +30,27 @@ def run(*args: str, cwd: Path | None = None) -> str:
     return result.stdout.rstrip("\n")
 
 
+def clone(url: str, path: Path, *, branch: str | None, config: dict[str, str]) -> None:
+    """Clone a repository, leaving git to report its own progress and errors.
+
+    The config is set in the new repository before anything is fetched.
+    """
+    args = ["clone"]
+    if output.is_quiet():
+        args.append("--quiet")
+    if branch:
+        args.append(f"--branch={branch}")
+    args += [f"--config={key}={value}" for key, value in config.items()]
+    args += ["--", url, str(path)]
+    output.debug(shlex.join(["git", *args]))
+    try:
+        result = subprocess.run(["git", *args])
+    except OSError as e:
+        raise CktError(f"cannot run git: {e}") from e
+    if result.returncode != 0:
+        raise CktError(f"cannot clone {url} (exit status {result.returncode})")
+
+
 def toplevel() -> Path:
     """Return the root of the current working tree."""
     return Path(run("rev-parse", "--show-toplevel"))

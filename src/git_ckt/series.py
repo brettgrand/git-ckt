@@ -1,0 +1,103 @@
+"""The Ubuntu kernel source of truth, kernel-series.yaml."""
+
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from git_ckt import output
+from git_ckt.errors import CktError
+
+KERNEL_SERIES_URL = "https://kernel.ubuntu.com/info/kernel-series.yaml"
+
+# The main kernel tree is the one package in a source without a "type" field.
+MAIN_TYPE = "linux"
+
+# The file is large and the C loader is many times faster, but it is optional in PyYAML.
+_Loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+@dataclass(frozen=True)
+class Repository:
+    url: str
+    branch: str | None = None
+
+
+@dataclass(frozen=True)
+class Package:
+    name: str
+    type: str
+    repo: Repository | None
+    repo_push: Repository | None
+
+
+@dataclass(frozen=True)
+class Source:
+    name: str
+    packages: dict[str, Package]
+    """Packages by type."""
+
+
+@dataclass(frozen=True)
+class Series:
+    name: str
+    codename: str
+    sources: dict[str, Source]
+
+    def find_source(self, name: str) -> Source:
+        """Look up a source by name, with or without its leading "linux-"."""
+        source = self.sources.get(name) or self.sources.get(f"linux-{name}")
+        if source is None:
+            raise CktError(f'cannot find kernel "{name}" in {self.codename}')
+        return source
+
+
+def load_series(name: str, path: Path | None = None) -> Series:
+    """Load a series by version ("26.04") or codename ("resolute").
+
+    Reads the published kernel-series.yaml unless given the path of a local copy.
+    """
+    location = str(path) if path else KERNEL_SERIES_URL
+    output.verbose(f"Reading {location}.")
+    try:
+        if path:
+            content = path.read_bytes()
+        else:
+            with urllib.request.urlopen(KERNEL_SERIES_URL, timeout=30) as response:
+                content = response.read()
+    except OSError as e:
+        raise CktError(f"cannot read {location}: {e}") from e
+    try:
+        data = yaml.load(content, Loader=_Loader)
+    except yaml.YAMLError as e:
+        raise CktError(f"cannot parse {location}: {e}") from e
+    if not isinstance(data, dict):
+        raise CktError(f"cannot parse {location}: not a kernel series file")
+
+    for version, record in data.items():
+        # The top-level "defaults" record is not a series and has no codename.
+        codename = record.get("codename") if isinstance(record, dict) else None
+        if codename and name in (version, codename):
+            sources = record.get("sources") or {}
+            return Series(version, codename, {k: _source(k, v or {}) for k, v in sources.items()})
+    raise CktError(f'cannot find series "{name}" in {location}')
+
+
+def _source(name: str, record: dict[str, Any]) -> Source:
+    packages = {}
+    for package_name, fields in (record.get("packages") or {}).items():
+        fields = fields or {}
+        package_type = fields.get("type", MAIN_TYPE)
+        packages[package_type] = Package(
+            package_name,
+            package_type,
+            _repository(fields.get("repo")),
+            _repository(fields.get("repo-push")),
+        )
+    return Source(name, packages)
+
+
+def _repository(record: list[str] | None) -> Repository | None:
+    return Repository(*record[:2]) if record else None

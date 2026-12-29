@@ -25,6 +25,10 @@ def set_verbosity(level: Verbosity) -> None:
     _current = level
 
 
+def is_quiet() -> bool:
+    return _current is Verbosity.QUIET
+
+
 def _message(level: Verbosity, text: str) -> None:
     if _ORDER.index(level) <= _ORDER.index(_current):
         typer.echo(text, err=True)

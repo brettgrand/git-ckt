@@ -1,0 +1,119 @@
+"""git ckt kernel <command>: act on the kernels of an Ubuntu series."""
+
+from pathlib import Path
+from typing import Annotated
+
+import typer
+
+from git_ckt import git, output
+from git_ckt.errors import CktError
+from git_ckt.series import Package, Source, load_series
+
+app = typer.Typer(help="Work with the kernels of an Ubuntu series.", no_args_is_help=True)
+
+SeriesName = Annotated[
+    str,
+    typer.Argument(
+        metavar="series", help='Series version or codename, e.g. "26.04" or "resolute".'
+    ),
+]
+
+SeriesFile = Annotated[
+    Path | None,
+    typer.Option(
+        "--series-file",
+        metavar="PATH",
+        help="Read a local kernel-series.yaml instead of the published one.",
+    ),
+]
+
+
+@app.callback()
+def kernel() -> None:
+    # Without a callback, typer would collapse a group that has a single command.
+    pass
+
+
+@app.command()
+def clone(
+    series_name: SeriesName,
+    kernels: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help='Kernels to clone. The leading "linux-" is optional. '
+            "Lists the available kernels if omitted.",
+        ),
+    ] = None,
+    packages: Annotated[
+        str | None,
+        typer.Option(
+            "--packages",
+            metavar="TYPE,...",
+            help='Package types to clone, e.g. "linux,meta,signed", where "linux" is the '
+            "kernel tree itself. Clones every package if omitted.",
+        ),
+    ] = None,
+    output_path: Annotated[
+        Path | None,
+        typer.Option(
+            "--output",
+            metavar="PATH",
+            help="Directory to clone into. Defaults to the series codename.",
+        ),
+    ] = None,
+    series_file: SeriesFile = None,
+) -> None:
+    """Clone kernel source packages into <output>/<kernel>/<type>."""
+    series = load_series(series_name, series_file)
+    if not kernels:
+        for name in series.sources:
+            typer.echo(name)
+        if not series.sources:
+            output.info(f"No kernels in {series.codename}.")
+        return
+
+    # Resolve everything first, so that a typo does not surface after a long clone.
+    types = None if packages is None else [t.strip() for t in packages.split(",")]
+    root = output_path or Path(series.codename)
+    targets = {
+        root / source.name / package.type: package
+        for source in map(series.find_source, kernels)
+        for package in _select_packages(source, types)
+    }
+
+    cloned = 0
+    for path, package in targets.items():
+        if path.exists():
+            output.warning(f"{path} already exists, skipping {package.name}")
+            continue
+        _clone_package(package, path)
+        cloned += 1
+    output.info(f"Cloned {cloned} of {len(targets)} packages into {root}.")
+
+
+def _select_packages(source: Source, types: list[str] | None) -> list[Package]:
+    """Return the packages of the given types, or all that have a repository."""
+    available = {t: p for t, p in source.packages.items() if p.repo}
+    if not available:
+        raise CktError(f"cannot clone {source.name}: no repositories defined")
+    if types is None:
+        return list(available.values())
+    for package_type in types:
+        if package_type not in available:
+            raise CktError(
+                f'cannot clone package type "{package_type}" of {source.name}: '
+                f"available types are {', '.join(available)}"
+            )
+    return [available[t] for t in types]
+
+
+def _clone_package(package: Package, path: Path) -> None:
+    repo, push = package.repo, package.repo_push
+    config = {}
+    if push:
+        config["remote.origin.pushurl"] = push.url
+        if repo.branch and push.branch and repo.branch != push.branch:
+            config["remote.origin.push"] = f"refs/heads/{repo.branch}:refs/heads/{push.branch}"
+    else:
+        output.verbose(f"No push repository defined for {package.name}.")
+    git.clone(repo.url, path, branch=repo.branch, config=config)
