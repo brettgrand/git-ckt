@@ -51,6 +51,13 @@ def derive(
     """
     if origin and keep_remotes:
         raise typer.BadParameter("--origin and --keep-remotes are mutually exclusive")
+    create_derived(parent, path, origin=origin, keep_remotes=keep_remotes)
+
+
+def create_derived(
+    parent: Path, path: Path, *, origin: str | None = None, keep_remotes: bool = False
+) -> None:
+    """Create a repository at path that shares the objects of parent, and report on it."""
     if not git.is_repository(parent):
         raise CktError(f"cannot derive from {parent}: not the root of a git working tree")
     if not git.can_reference(parent):

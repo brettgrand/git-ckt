@@ -390,3 +390,64 @@ def test_update_errors(update, meta, verb, args, message):
     assert code == 1
     assert message in err
     assert "repositories." not in err
+
+
+@pytest.fixture
+def linux(clone, tmp_path):
+    clone("resolute", "linux", "--packages", "linux")
+    return tmp_path / "cwd/resolute/linux/linux"
+
+
+@pytest.mark.parametrize("name", ["new-kernel", "linux-new-kernel"])
+def test_derive(update, linux, tmp_path, name):
+    code, _, err = update("derive", "resolute", "linux", name)
+    assert code == 0
+    assert "Sharing objects of resolute/linux/linux with resolute/linux-new-kernel/linux." in err
+    path = tmp_path / "cwd/resolute/linux-new-kernel/linux"
+    assert borrows_from(path) == [str(linux / ".git/objects")]
+    assert git.run("branch", "--show-current", cwd=path) == "master-next"
+    assert git.run("rev-parse", "HEAD", cwd=path) == git.run("rev-parse", "HEAD", cwd=linux)
+    assert git.run("remote", cwd=path) == "parent"
+    assert git.run("remote", "get-url", "parent", cwd=path) == str(tmp_path / "remotes/linux")
+    # Updating the series leaves the new kernel alone.
+    assert "Pulled 1 of 1 repositories." in update("pull", "resolute")[2]
+
+
+def test_derive_inside_series_with_origin(update, linux, tmp_path, monkeypatch):
+    series_directory = tmp_path / "cwd/resolute"
+    monkeypatch.chdir(series_directory)
+    assert update("derive", ".", "linux", "new", "--origin", "git@example.com:new")[0] == 0
+    path = series_directory / "linux-new/linux"
+    assert git.run("remote", "get-url", "origin", cwd=path) == "git@example.com:new"
+
+
+def test_derive_with_output(update, clone, tmp_path):
+    clone("resolute", "linux", "--packages", "linux", "--output", "out")
+    assert update("derive", "resolute", "linux", "new", "--output", "out")[0] == 0
+    assert (tmp_path / "cwd/out/linux-new/linux/.git").exists()
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (("amd-embedded", "new"), "cannot derive from linux-amd-embedded: not cloned in"),
+        (("bogus", "new"), 'cannot find kernel "bogus"'),
+        (("linux", "amd-embedded"), "linux-amd-embedded: already a kernel in resolute"),
+        (("linux", "linux"), "linux: already a kernel in resolute"),
+        (("linux", "../new"), 'cannot use "../new" as a kernel name'),
+        (("linux", "New"), 'cannot use "New" as a kernel name'),
+    ],
+)
+def test_derive_errors(update, linux, args, message):
+    before = sorted(linux.parent.parent.rglob("*"))
+    code, _, err = update("derive", "resolute", *args)
+    assert code == 1
+    assert message in err
+    assert sorted(linux.parent.parent.rglob("*")) == before
+
+
+def test_derive_twice(update, linux):
+    update("derive", "resolute", "linux", "new")
+    code, _, err = update("derive", "resolute", "linux", "new")
+    assert code == 1
+    assert "resolute/linux-new/linux: already exists" in err

@@ -70,6 +70,21 @@ unchanged. A failure in one repository does not stop the others.
 
 If you cloned with `--output <path>`, give the same path here.
 
+### Starting a new kernel
+
+    git ckt kernel derive <series> <parent> <name> [--origin <url>] [--output <path>]
+
+This starts a derivative of a kernel that is already cloned, next to it in the
+series directory:
+
+    git ckt kernel derive resolute linux new-kernel       # resolute/linux-new-kernel/linux
+
+It works like [`git ckt derive`](#deriving-a-new-tree): the new tree shares the
+objects of its parent, `origin` is the repository of the new kernel, and the
+remote `parent` follows the repository of the parent kernel. Only the kernel tree
+is created, not the other packages. As the new kernel is not in
+`kernel-series.yaml`, `kernel fetch` and `kernel pull` do not update it.
+
 ### Upstream repositories
 
     git ckt upstream clone <project> <repo>... [--branches <name>,...] [--output <path>]

@@ -1,5 +1,6 @@
 """git ckt kernel <command>: act on the kernels of an Ubuntu series."""
 
+import re
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Annotated
@@ -14,6 +15,7 @@ from git_ckt.commands.common import (
     run_on_clones,
     split_list,
 )
+from git_ckt.commands.derive import create_derived
 from git_ckt.errors import CktError, SeriesNotFoundError
 from git_ckt.series import MAIN_TYPE, Package, Series, Source, load_series
 
@@ -170,6 +172,58 @@ def pull(
     """
     targets = _find_clones("pull", series_name, kernels, packages, output_path, series_file)
     run_on_clones("pull", "Pulled", git.pull, targets)
+
+
+@app.command()
+def derive(
+    series_name: SeriesName,
+    parent: Annotated[
+        str,
+        typer.Argument(
+            metavar="parent",
+            help='Cloned kernel to derive from. The leading "linux-" is optional.',
+        ),
+    ],
+    name: Annotated[
+        str,
+        typer.Argument(
+            metavar="name", help='Name of the new kernel. The leading "linux-" is optional.'
+        ),
+    ],
+    origin: Annotated[
+        str | None,
+        typer.Option(
+            "--origin",
+            metavar="URL",
+            help='Repository of the new kernel, to set as "origin". Left unset if omitted.',
+        ),
+    ] = None,
+    output_path: ClonedPath = None,
+    series_file: SeriesFile = None,
+) -> None:
+    """Start a new kernel from a cloned one, in <output>/<name>/linux.
+
+    The new tree shares the objects of its parent, and starts at the commit and
+    branch checked out there. Nothing is downloaded.
+
+    The "origin" of the parent becomes a remote called "parent", which can be
+    fetched from but not pushed to.
+    """
+    series = _load_series(series_name, series_file)
+    root = output_path or _default_root(series_name, series)
+    source = series.find_source(parent)
+    parent_path = root / source.name / MAIN_TYPE
+    if not git.is_repository(parent_path):
+        raise CktError(f"cannot derive from {source.name}: not cloned in {root.resolve()}")
+
+    # The rules for the names of Debian source packages.
+    if not re.fullmatch(r"[a-z0-9][a-z0-9+.-]+", name):
+        raise CktError(f'cannot use "{name}" as a kernel name')
+    if name != "linux" and not name.startswith("linux-"):
+        name = f"linux-{name}"
+    if name in series.sources:
+        raise CktError(f"cannot create {name}: already a kernel in {series.codename}")
+    create_derived(parent_path, root / name / MAIN_TYPE, origin=origin)
 
 
 def _find_clones(
