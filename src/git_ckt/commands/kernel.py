@@ -9,6 +9,7 @@ from typing import Annotated
 import typer
 
 from git_ckt import git, output
+from git_ckt.commands import follow
 from git_ckt.commands import status as tree_status
 from git_ckt.commands.common import (
     MAINLINE,
@@ -159,9 +160,7 @@ def fetch(
     Local branches are left alone. Derived kernels are fetched from all of their
     remotes, including the one of their parent.
     """
-    targets = _find_clones(
-        "fetch", series_name, kernels, packages, output_path, series_file, include_derived=True
-    )
+    targets = _find_clones("fetch", series_name, kernels, packages, output_path, series_file)
     run_on_clones("fetch", "Fetched", _fetch, targets)
 
 
@@ -170,15 +169,27 @@ def pull(
     series_name: SeriesName,
     kernels: ClonedKernels = None,
     packages: ClonedPackages = None,
+    derived: Annotated[
+        follow.Action | None,
+        typer.Option(
+            "--derived",
+            help="How to update derived kernels when their parent has new commits. "
+            "Asks for each one if omitted.",
+        ),
+    ] = None,
     output_path: ClonedPath = None,
     series_file: SeriesFile = None,
 ) -> None:
-    """Fetch and fast-forward the current branches of cloned kernels.
+    """Fetch and update the current branches of cloned and derived kernels.
 
-    Branches that have diverged from their remote are reported and left unchanged.
+    Cloned kernels are fast-forwarded. Branches that have diverged from their
+    remote are reported and left unchanged.
+
+    Derived kernels are rebased onto the same branch of their parent, or merged
+    with it, after asking.
     """
     targets = _find_clones("pull", series_name, kernels, packages, output_path, series_file)
-    run_on_clones("pull", "Pulled", git.pull, targets)
+    run_on_clones("pull", "Pulled", lambda path: follow.pull(path, derived), targets)
 
 
 @app.command()
@@ -311,15 +322,12 @@ def _find_clones(
     packages: str | None,
     output_path: Path | None,
     series_file: Path | None,
-    *,
-    include_derived: bool = False,
 ) -> list[Path]:
     """Return the existing clones that match the arguments of a command."""
     series = _load_series(series_name, series_file)
     root = output_path or _default_root(series_name, series)
     types = split_list(packages) if packages is not None else None
-    if include_derived:
-        series = _add_derived(series, root)
+    series = _add_derived(series, root)
     sources = map(series.find_source, kernels) if kernels else series.sources.values()
 
     targets: dict[Path, Package] = {}

@@ -23,14 +23,23 @@ def prepare_reference(reference: Path, path: Path) -> None:
 
 
 def run_on_clones(
-    verb: str, done: str, action: Callable[[Path], bool], targets: list[Path]
+    verb: str, done: str, action: Callable[[Path], bool | None], targets: list[Path]
 ) -> None:
-    """Run an action on every clone, carrying on past failures and reporting them at the end."""
+    """Run an action on every clone, carrying on past failures and reporting them at the end.
+
+    The action returns whether it succeeded, or None if it skipped the clone.
+    """
     failed = []
+    skipped = 0
     for path in targets:
         output.info(f"{verb.capitalize()} {path}")
-        if not action(path):
+        result = action(path)
+        if result is None:
+            skipped += 1
+        elif not result:
             failed.append(path)
-    output.info(f"{done} {len(targets) - len(failed)} of {len(targets)} repositories.")
+    succeeded = len(targets) - len(failed) - skipped
+    note = f" Skipped {skipped}." if skipped else ""
+    output.info(f"{done} {succeeded} of {len(targets)} repositories.{note}")
     if failed:
         raise CktError(f"cannot {verb} {', '.join(map(str, failed))}")

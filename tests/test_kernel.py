@@ -410,8 +410,6 @@ def test_derive(update, linux, tmp_path, name):
     assert git.run("rev-parse", "HEAD", cwd=path) == git.run("rev-parse", "HEAD", cwd=linux)
     assert git.run("remote", cwd=path) == "parent"
     assert git.run("remote", "get-url", "parent", cwd=path) == str(tmp_path / "remotes/linux")
-    # Updating the series leaves the new kernel alone.
-    assert "Pulled 1 of 1 repositories." in update("pull", "resolute")[2]
 
 
 def test_derive_inside_series_with_origin(update, linux, tmp_path, monkeypatch):
@@ -583,12 +581,14 @@ def test_fetch_only_a_derived_kernel(update, linux, tmp_path):
         assert code == 0
         assert "Fetched 1 of 1 repositories." in err
     assert update("fetch", "resolute", "bogus")[0] == 1
-    assert update("pull", "resolute", "new")[0] == 1
 
 
-def test_fetch_tree_without_remotes(update, linux, tmp_path):
+def test_update_tree_without_remotes(update, linux, tmp_path):
     git.run("init", str(tmp_path / "cwd/resolute/linux-mine/linux"))
     assert update("fetch", "resolute")[0] == 0
+    code, _, err = update("pull", "resolute")
+    assert code == 0
+    assert "Pulled 1 of 2 repositories. Skipped 1." in err
 
 
 def test_status_compares_derived_kernel_with_parent(status, update, linux, tmp_path):

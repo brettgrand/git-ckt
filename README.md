@@ -63,12 +63,20 @@ Both work on what is already cloned, and update all of it if no kernel is given:
     git ckt kernel fetch resolute                         # everything cloned for resolute
     git ckt kernel pull . linux aws --packages linux      # two kernel trees, from inside resolute
 
-`fetch` only updates the remote-tracking branches. It includes
-[derived kernels](#starting-a-new-kernel), and fetches those from all of their
-remotes, so `parent` is up to date too. `pull` skips derived kernels. It also fast-forwards the
-branch that is checked out. It never merges or rebases, so a branch that has
-diverged, for example because the remote was rebased, is reported and left
-unchanged. A failure in one repository does not stop the others.
+`fetch` only updates the remote-tracking branches. For
+[derived kernels](#starting-a-new-kernel), it updates those of all remotes, so
+`parent` is up to date too.
+
+`pull` also fast-forwards the branch that is checked out. It does not merge or
+rebase clones, so a branch that has diverged, for example because the remote was
+rebased, is reported and left unchanged.
+
+For a derived kernel whose parent has new commits, `pull` asks whether to rebase
+onto the same branch of the parent, merge it, or skip the kernel. To answer in
+advance, use `--derived rebase`, `--derived merge` or `--derived skip`. Without a
+terminal to ask on, it skips. Conflicts are left for you to resolve in the tree.
+
+A failure in one repository does not stop the others.
 
 If you cloned with `--output <path>`, give the same path here.
 
@@ -112,8 +120,7 @@ objects of its parent, `origin` is the repository of the new kernel, and the
 remote `parent` follows the repository of the parent kernel. Only the kernel tree
 is created, not the other packages.
 
-To follow the parent kernel, update `parent` with `kernel fetch`, and then merge or
-rebase onto `parent/<branch>` yourself.
+To follow the parent kernel, use [`kernel pull`](#updating-clones).
 
 ### Upstream repositories
 

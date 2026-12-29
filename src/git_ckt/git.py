@@ -118,6 +118,7 @@ def can_reference(path: Path) -> bool:
 @dataclass
 class Status:
     branch: str = ""
+    upstream: str = ""
     ahead: int | None = None
     behind: int | None = None
     """Relative to the upstream branch, as of the last fetch. None without one."""
@@ -134,6 +135,8 @@ def status(path: Path) -> Status:
         match line.split(" "):
             case ["#", "branch.head", branch]:
                 result.branch = branch
+            case ["#", "branch.upstream", upstream]:
+                result.upstream = upstream
             case ["#", "branch.ab", ahead, behind]:
                 result.ahead, result.behind = int(ahead[1:]), int(behind[1:])
             case ["#", "stash", count]:
@@ -152,6 +155,24 @@ def ahead_behind(path: Path, ref: str) -> tuple[int, int] | None:
         return None
     ahead, behind = run("rev-list", "--left-right", "--count", f"HEAD...{ref}", cwd=path).split()
     return int(ahead), int(behind)
+
+
+def count_own_commits(path: Path, parent: str) -> int:
+    """Count the commits of HEAD that never were in a parent ref, even if that was rebased."""
+    try:
+        base = run("merge-base", "--fork-point", parent, "HEAD", cwd=path)
+    except GitError:
+        # Without a usable reflog.
+        base = parent
+    return int(run("rev-list", "--count", f"{base}..HEAD", cwd=path))
+
+
+def operation_in_progress(path: Path) -> str | None:
+    """Return "rebase" or "merge" if one has been started but not finished."""
+    git_directory = path / ".git"
+    if any((git_directory / name).exists() for name in ("rebase-merge", "rebase-apply")):
+        return "rebase"
+    return "merge" if (git_directory / "MERGE_HEAD").exists() else None
 
 
 def remotes(path: Path) -> list[str]:
