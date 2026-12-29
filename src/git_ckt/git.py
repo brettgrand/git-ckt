@@ -30,16 +30,26 @@ def run(*args: str, cwd: Path | None = None) -> str:
     return result.stdout.rstrip("\n")
 
 
-def clone(url: str, path: Path, *, branch: str | None, config: dict[str, str]) -> None:
+def clone(
+    url: str,
+    path: Path,
+    *,
+    branch: str | None,
+    config: dict[str, str],
+    reference: Path | None = None,
+) -> None:
     """Clone a repository, leaving git to report its own progress and errors.
 
-    The config is set in the new repository before anything is fetched.
+    The config is set in the new repository before anything is fetched. With a
+    reference, the new repository borrows objects from that one for good.
     """
     args = ["clone"]
     if output.is_quiet():
         args.append("--quiet")
     if branch:
         args.append(f"--branch={branch}")
+    if reference:
+        args.append(f"--reference={reference}")
     args += [f"--config={key}={value}" for key, value in config.items()]
     args += ["--", url, str(path)]
     output.debug(shlex.join(["git", *args]))
@@ -49,6 +59,19 @@ def clone(url: str, path: Path, *, branch: str | None, config: dict[str, str]) -
         raise CktError(f"cannot run git: {e}") from e
     if result.returncode != 0:
         raise CktError(f"cannot clone {url} (exit status {result.returncode})")
+
+
+def can_reference(path: Path) -> bool:
+    """Whether git accepts the repository at path as a clone reference."""
+    # Linked worktrees, where .git is a file, and shallow clones are refused.
+    return (path / ".git").is_dir() and run(
+        "rev-parse", "--is-shallow-repository", cwd=path
+    ) == "false"
+
+
+def keep_unreachable_objects(path: Path) -> None:
+    """Stop automatic gc from deleting objects that other clones may borrow."""
+    run("config", "gc.pruneExpire", "never", cwd=path)
 
 
 def toplevel() -> Path:

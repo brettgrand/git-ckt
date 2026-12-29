@@ -11,10 +11,12 @@ def series_file(tmp_path, monkeypatch):
     """A kernel-series.yaml pointing at local repositories, with an empty CWD."""
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
 
-    def repo(name):
+    def repo(name, parent=None):
         path = tmp_path / "remotes" / name
         path.mkdir(parents=True)
         git.run("init", "--initial-branch=main", cwd=path)
+        if parent:
+            git.run("pull", parent, "main", cwd=path)
         identity = ("-c", "user.name=t", "-c", "user.email=t@example.com")
         git.run(*identity, "commit", "--allow-empty", "-m", name, cwd=path)
         git.run("branch", "master-next", cwd=path)
@@ -40,12 +42,16 @@ def series_file(tmp_path, monkeypatch):
                     },
                 },
                 "linux-amd-embedded": {
+                    "derived-from": ["26.04", "linux"],
                     "packages": {
                         "linux-amd-embedded": {
-                            "repo": [repo("amd"), "master-next"],
+                            "repo": [
+                                "file://" + repo("amd", str(tmp_path / "remotes/linux")),
+                                "master-next",
+                            ],
                             "repo-push": ["git@example.com:amd", "other"],
                         }
-                    }
+                    },
                 },
             },
         },
@@ -108,6 +114,91 @@ def test_push_branch_differs(clone, tmp_path):
 def test_packages_and_output(clone, tmp_path):
     assert clone("resolute", "linux", "--packages", "meta", "--output", "out")[0] == 0
     assert cloned(tmp_path / "cwd") == ["out/linux/meta"]
+
+
+def borrows_from(path):
+    alternates = path / ".git/objects/info/alternates"
+    return alternates.read_text().split() if alternates.exists() else []
+
+
+def test_derived_kernel_shares_parent_objects(clone, tmp_path):
+    # The parent is cloned first, whatever the order of the arguments.
+    code, _, err = clone("resolute", "amd-embedded", "linux", "--packages", "linux")
+    assert code == 0
+    assert "Sharing objects of resolute/linux/linux" in err
+    parent = tmp_path / "cwd/resolute/linux/linux"
+    child = tmp_path / "cwd/resolute/linux-amd-embedded/linux"
+    assert borrows_from(child) == [str(parent / ".git/objects")]
+    assert git.run("config", "gc.pruneExpire", cwd=parent) == "never"
+    assert git.run("rev-list", "--count", "HEAD", cwd=child) == "2"
+    git.run("fsck", "--strict", cwd=child)
+
+
+def test_documented_way_to_stop_sharing(clone, tmp_path):
+    clone("resolute", "linux", "amd-embedded", "--packages", "linux")
+    child = tmp_path / "cwd/resolute/linux-amd-embedded/linux"
+    git.run("repack", "-a", "-d", cwd=child)
+    (child / ".git/objects/info/alternates").unlink()
+    (tmp_path / "cwd/resolute/linux").rename(tmp_path / "moved")
+    git.run("fsck", "--strict", cwd=child)
+    assert git.run("rev-list", "--count", "HEAD", cwd=child) == "2"
+
+
+def test_shares_with_existing_parent(clone, tmp_path):
+    clone("resolute", "linux", "--packages", "linux")
+    clone("resolute", "amd-embedded")
+    assert borrows_from(tmp_path / "cwd/resolute/linux-amd-embedded/linux")
+
+
+def test_standalone(clone, tmp_path):
+    clone("resolute", "linux", "amd-embedded", "--standalone")
+    root = tmp_path / "cwd/resolute"
+    assert not borrows_from(root / "linux-amd-embedded/linux")
+    assert "pruneexpire" not in git.run("config", "--list", "--local", cwd=root / "linux/linux")
+
+
+def test_shallow_parent_is_not_shared(clone, tmp_path):
+    parent = tmp_path / "cwd/resolute/linux/linux"
+    git.run("clone", "--depth=1", f"file://{tmp_path}/remotes/amd", str(parent))
+    assert clone("resolute", "amd-embedded")[0] == 0
+    assert not borrows_from(tmp_path / "cwd/resolute/linux-amd-embedded/linux")
+
+
+def test_ancestors():
+    def source(name, *parents):
+        return series.Source(name, [], list(parents))
+
+    sources = [
+        source("linux"),
+        source("gcp", ("26.04", "linux")),
+        source("gke", ("26.04", "gcp")),
+        source("rt", ("26.04", "linux")),
+        source("multi", ("26.04", "gke"), ("26.04", "rt")),
+        source("hwe", ("26.10", "linux")),
+        source("loop", ("26.04", "loop")),
+    ]
+    resolute = series.Series("26.04", "resolute", {s.name: s for s in sources})
+
+    def ancestors(name):
+        return [s.name for s in resolute.ancestors(resolute.sources[name])]
+
+    assert ancestors("linux") == []
+    assert ancestors("gke") == ["gcp", "linux"]
+    assert ancestors("multi") == ["gke", "rt", "gcp", "linux"]
+    assert ancestors("hwe") == []
+    assert ancestors("loop") == []
+
+
+@pytest.mark.parametrize(
+    ("derived_from", "parents"),
+    [
+        (None, []),
+        (["26.04", "linux"], [("26.04", "linux")]),
+        ([["24.04", "a"], ["24.04", "b"]], [("24.04", "a"), ("24.04", "b")]),
+    ],
+)
+def test_derived_from_formats(derived_from, parents):
+    assert series._source("x", {"derived-from": derived_from}).parents == parents
 
 
 def test_snaps_only(clone, tmp_path):

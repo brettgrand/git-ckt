@@ -47,6 +47,8 @@ class Source:
     name: str
     packages: list[Package]
     """Source packages, followed by snaps."""
+    parents: list[tuple[str, str]]
+    """The (series, source) names this is derived from."""
 
 
 @dataclass(frozen=True)
@@ -61,6 +63,17 @@ class Series:
         if source is None:
             raise CktError(f'cannot find kernel "{name}" in {self.codename}')
         return source
+
+    def ancestors(self, source: Source) -> list[Source]:
+        """Return the sources in this series that a source derives from, nearest first."""
+        found = {source.name: source}
+        queue = [source]
+        while queue:
+            for series_name, name in queue.pop(0).parents:
+                if series_name == self.name and name in self.sources and name not in found:
+                    found[name] = self.sources[name]
+                    queue.append(found[name])
+        return list(found.values())[1:]
 
 
 def load_series(name: str, path: Path | None = None) -> Series:
@@ -103,7 +116,11 @@ def _source(name: str, record: dict[str, Any]) -> Source:
         _package(snap_name, SNAP_TYPE, fields or {})
         for snap_name, fields in (record.get("snaps") or {}).items()
     ]
-    return Source(name, packages + snaps)
+    # Normally a single [series, source] pair, but a few sources have a list of them.
+    derived_from = record.get("derived-from") or []
+    if derived_from and isinstance(derived_from[0], str):
+        derived_from = [derived_from]
+    return Source(name, packages + snaps, [(p[0], p[1]) for p in derived_from])
 
 
 def _package(name: str, package_type: str, fields: dict[str, Any]) -> Package:

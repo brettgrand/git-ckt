@@ -7,7 +7,7 @@ import typer
 
 from git_ckt import git, output
 from git_ckt.errors import CktError
-from git_ckt.series import Package, Source, load_series
+from git_ckt.series import MAIN_TYPE, Package, Series, Source, load_series
 
 app = typer.Typer(help="Work with the kernels of an Ubuntu series.", no_args_is_help=True)
 
@@ -61,6 +61,14 @@ def clone(
             help="Directory to clone into. Defaults to the series codename.",
         ),
     ] = None,
+    standalone: Annotated[
+        bool,
+        typer.Option(
+            "--standalone",
+            help="Clone kernel trees in full, instead of sharing objects with a parent kernel "
+            "that is already cloned.",
+        ),
+    ] = False,
     series_file: SeriesFile = None,
 ) -> None:
     """Clone kernel source packages and snaps into <output>/<kernel>/<type>."""
@@ -75,18 +83,23 @@ def clone(
     # Resolve everything first, so that a typo does not surface after a long clone.
     types = None if packages is None else [t.strip() for t in packages.split(",")]
     root = output_path or Path(series.codename)
+    # Parents go first, so that the kernels derived from them can share their objects.
+    sources = sorted(map(series.find_source, kernels), key=lambda s: len(series.ancestors(s)))
     targets = {
-        root / source.name / package.directory: package
-        for source in map(series.find_source, kernels)
+        root / source.name / package.directory: (source, package)
+        for source in sources
         for package in _select_packages(source, types)
     }
 
     cloned = 0
-    for path, package in targets.items():
+    for path, (source, package) in targets.items():
         if path.exists():
             output.warning(f"{path} already exists, skipping {package.name}")
             continue
-        _clone_package(package, path)
+        reference = None
+        if package.type == MAIN_TYPE and not standalone:
+            reference = _find_reference(series, source, root)
+        _clone_package(package, path, reference)
         cloned += 1
     output.info(f"Cloned {cloned} of {len(targets)} repositories into {root}.")
 
@@ -108,7 +121,16 @@ def _select_packages(source: Source, types: list[str] | None) -> list[Package]:
     return [p for p in cloneable if p.type in types]
 
 
-def _clone_package(package: Package, path: Path) -> None:
+def _find_reference(series: Series, source: Source, root: Path) -> Path | None:
+    """Return the kernel tree of the nearest ancestor that is already cloned."""
+    for ancestor in series.ancestors(source):
+        path = root / ancestor.name / MAIN_TYPE
+        if git.can_reference(path):
+            return path
+    return None
+
+
+def _clone_package(package: Package, path: Path, reference: Path | None) -> None:
     repo, push = package.repo, package.repo_push
     config = {}
     if push:
@@ -117,4 +139,7 @@ def _clone_package(package: Package, path: Path) -> None:
             config["remote.origin.push"] = f"refs/heads/{repo.branch}:refs/heads/{push.branch}"
     else:
         output.verbose(f"No push repository defined for {package.name}.")
-    git.clone(repo.url, path, branch=repo.branch, config=config)
+    if reference:
+        output.info(f"Sharing objects of {reference} with {path}.")
+        git.keep_unreachable_objects(reference)
+    git.clone(repo.url, path, branch=repo.branch, config=config, reference=reference)

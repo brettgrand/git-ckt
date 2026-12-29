@@ -42,6 +42,19 @@ the codename and the kernel tree itself has the type `linux`. Snaps go into
     resolute/linux-amd-embedded/linux
 
 `origin` fetches from the `repo` field and pushes to `repo-push`, if there is one.
+Kernel trees are large, so a derived kernel such as `linux-aws` shares the
+objects of the nearest kernel it derives from in the same series, if that is
+already cloned under `<output>`. Parents are cloned first when you ask for both.
+A clone that shares objects needs its parent tree to stay intact:
+
+- Do not move or delete the parent tree.
+- Do not run `git gc --prune=now` or `git prune` in it. Automatic cleanup is safe,
+  as `gc.pruneExpire` is set to `never` in the parent.
+
+Use `--standalone` for full, independent clones. To make an existing clone
+independent, run `git repack -a -d` in it and then delete
+`.git/objects/info/alternates`.
+
 Directories that already exist on disk are skipped. Use `--series-file <path>` to
 read a local copy of `kernel-series.yaml`.
 
