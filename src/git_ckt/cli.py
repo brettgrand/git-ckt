@@ -7,7 +7,7 @@ from typing import Annotated
 import typer
 
 from git_ckt import output
-from git_ckt.commands import kernel
+from git_ckt.commands import kernel, upstream
 from git_ckt.errors import CktError
 from git_ckt.output import Verbosity
 
@@ -22,6 +22,7 @@ app = typer.Typer(
 
 
 app.add_typer(kernel.app, name="kernel")
+app.add_typer(upstream.app, name="upstream")
 
 
 @app.callback()

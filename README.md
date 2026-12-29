@@ -81,6 +81,27 @@ unchanged. A failure in one repository does not stop the others.
 
 If you cloned with `--output <path>`, give the same path here.
 
+### Upstream repositories
+
+    git ckt upstream clone <project> <repo>... [--output <path>]
+    git ckt upstream pull [<project> [<repo>...]] [--output <path>]
+    git ckt upstream push <project> <repo>... [--output <path>]
+
+These work with the repositories on [git.kernel.org](https://git.kernel.org/).
+`<project>` is the first part of the path after `pub/scm`, and `<repo>` is the
+rest, without `.git`. For the project `linux`, `kernel/git` is implied:
+
+    git ckt upstream clone linux torvalds/linux           # linux/kernel/git/torvalds/linux.git
+    git ckt upstream clone utils util-linux/util-linux    # utils/util-linux/util-linux.git
+    git ckt upstream clone linux/security vulns           # linux/security/vulns.git
+
+Each repository goes into `<output>/<project>/<repo>`, where `<output>` defaults
+to `upstream`, for example `upstream/linux/torvalds/linux`.
+
+`pull` only fast-forwards, and updates everything cloned if no project or
+repository is given. `push` pushes the branch that is checked out, over SSH to
+`gitolite.kernel.org`, which needs a kernel.org account.
+
 ## Development
 
     uv run pytest

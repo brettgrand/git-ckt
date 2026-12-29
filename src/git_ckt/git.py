@@ -52,11 +52,15 @@ def pull(path: Path) -> bool:
     return run_visibly("pull", "--ff-only", *_quiet_flag(), cwd=path)
 
 
+def push(path: Path) -> bool:
+    return run_visibly("push", *_quiet_flag(), cwd=path)
+
+
 def clone(
     url: str,
     path: Path,
     *,
-    branch: str | None,
+    branch: str | None = None,
     config: dict[str, str],
     reference: Path | None = None,
 ) -> None:

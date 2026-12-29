@@ -1,0 +1,130 @@
+import pytest
+
+from git_ckt import git
+from git_ckt.commands import upstream
+
+IDENTITY = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+
+
+def commit(path, message):
+    git.run(*IDENTITY, "commit", "--allow-empty", "-m", message, cwd=path)
+    return head(path)
+
+
+def head(path, ref="HEAD"):
+    return git.run("rev-parse", ref, cwd=path)
+
+
+@pytest.fixture
+def server(tmp_path, monkeypatch):
+    """Bare repositories in place of git.kernel.org, with an empty CWD."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    root = tmp_path / "server"
+    seed = tmp_path / "seed"
+    git.run("init", "--initial-branch=master", str(seed))
+    commit(seed, "first")
+    for name in ("linux/kernel/git/torvalds/linux", "linux/security/vulns", "utils/dash/dash"):
+        git.run("clone", "--bare", str(seed), str(root / f"{name}.git"))
+    monkeypatch.setattr(upstream, "FETCH_URL", f"file://{root}")
+    monkeypatch.setattr(upstream, "PUSH_URL", str(root))
+    (tmp_path / "cwd").mkdir()
+    monkeypatch.chdir(tmp_path / "cwd")
+    return root
+
+
+def advance(server, tmp_path):
+    """Add a commit to the torvalds/linux remote."""
+    seed = tmp_path / "seed"
+    new = commit(seed, "new")
+    git.run("push", str(server / "linux/kernel/git/torvalds/linux.git"), "master", cwd=seed)
+    return new
+
+
+@pytest.mark.parametrize(
+    ("project", "repo", "remote"),
+    [
+        ("linux", "torvalds/linux", "linux/kernel/git/torvalds/linux.git"),
+        ("linux", "/torvalds/linux.git", "linux/kernel/git/torvalds/linux.git"),
+        ("linux/security", "vulns", "linux/security/vulns.git"),
+        ("utils", "dash/dash", "utils/dash/dash.git"),
+    ],
+)
+def test_clone_urls_and_path(ckt, monkeypatch, tmp_path, project, repo, remote):
+    monkeypatch.chdir(tmp_path)
+    calls = []
+    monkeypatch.setattr(git, "clone", lambda url, path, config: calls.append((url, path, config)))
+    assert ckt("upstream", "clone", project, repo)[0] == 0
+    [(url, path, config)] = calls
+    assert url == f"git://git.kernel.org/pub/scm/{remote}"
+    assert config == {"remote.origin.pushurl": f"ssh://git@gitolite.kernel.org/pub/scm/{remote}"}
+    name = repo.strip("/").removesuffix(".git")
+    assert str(path) == f"upstream/{project}/{name}"
+
+
+def test_clone_and_skip_existing(ckt, server):
+    assert ckt("upstream", "clone", "linux", "torvalds/linux")[0] == 0
+    code, _, err = ckt("upstream", "clone", "linux", "torvalds/linux")
+    assert code == 0
+    assert "upstream/linux/torvalds/linux already exists, skipping" in err
+    assert "Cloned 0 of 1 repositories" in err
+
+
+def test_clone_missing_repository(ckt, server):
+    code, _, err = ckt("upstream", "clone", "linux", "nobody/linux")
+    assert code == 1
+    assert f"error: cannot clone file://{server}/linux/kernel/git/nobody/linux.git" in err
+
+
+@pytest.mark.parametrize("repo", ["../../etc", "a//b", "a b", "", "."])
+def test_invalid_path(ckt, server, repo):
+    code, _, err = ckt("upstream", "clone", "linux", repo)
+    assert code == 1
+    assert "as a repository path" in err
+
+
+@pytest.mark.parametrize("args", [(), ("linux",), ("linux", "torvalds/linux")])
+def test_pull(ckt, server, tmp_path, args):
+    ckt("upstream", "clone", "linux", "torvalds/linux")
+    ckt("upstream", "clone", "utils", "dash/dash")
+    new = advance(server, tmp_path)
+    code, _, err = ckt("upstream", "pull", *args)
+    assert code == 0
+    assert f"Pulled {1 if args else 2} of" in err
+    assert head(tmp_path / "cwd/upstream/linux/torvalds/linux") == new
+
+
+def test_push(ckt, server, tmp_path):
+    ckt("upstream", "clone", "linux", "torvalds/linux", "--output", "out")
+    mine = commit(tmp_path / "cwd/out/linux/torvalds/linux", "mine")
+    assert ckt("upstream", "push", "linux", "torvalds/linux", "--output", "out")[0] == 0
+    assert head(server / "linux/kernel/git/torvalds/linux.git", "master") == mine
+
+
+def test_push_rejected(ckt, server, tmp_path):
+    ckt("upstream", "clone", "linux", "torvalds/linux")
+    new = advance(server, tmp_path)
+    commit(tmp_path / "cwd/upstream/linux/torvalds/linux", "mine")
+    code, _, err = ckt("upstream", "push", "linux", "torvalds/linux")
+    assert code == 1
+    assert "error: cannot push upstream/linux/torvalds/linux" in err
+    assert head(server / "linux/kernel/git/torvalds/linux.git", "master") == new
+
+
+def test_push_needs_a_repository(ckt, server):
+    ckt("upstream", "clone", "linux", "torvalds/linux")
+    assert ckt("upstream", "push")[0] == 2
+    assert ckt("upstream", "push", "linux")[0] == 2
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (("pull",), "cannot pull: no repositories cloned in"),
+        (("pull", "linux", "torvalds/linux"), "linux/torvalds/linux: not cloned"),
+        (("push", "linux", "torvalds/linux"), "linux/torvalds/linux: not cloned"),
+    ],
+)
+def test_not_cloned(ckt, server, args, message):
+    code, _, err = ckt("upstream", *args)
+    assert code == 1
+    assert message in err

@@ -1,12 +1,13 @@
 """git ckt kernel <command>: act on the kernels of an Ubuntu series."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
 from git_ckt import git, output
+from git_ckt.commands.common import run_on_clones
 from git_ckt.errors import CktError, SeriesNotFoundError
 from git_ckt.series import MAIN_TYPE, Package, Series, Source, load_series
 
@@ -146,7 +147,7 @@ def fetch(
 ) -> None:
     """Fetch the remote branches of cloned kernels, leaving local branches alone."""
     targets = _find_clones("fetch", series_name, kernels, packages, output_path, series_file)
-    _update("fetch", "Fetched", git.fetch, targets)
+    run_on_clones("fetch", "Fetched", git.fetch, targets)
 
 
 @app.command()
@@ -162,7 +163,7 @@ def pull(
     Branches that have diverged from their remote are reported and left unchanged.
     """
     targets = _find_clones("pull", series_name, kernels, packages, output_path, series_file)
-    _update("pull", "Pulled", git.pull, targets)
+    run_on_clones("pull", "Pulled", git.pull, targets)
 
 
 def _find_clones(
@@ -199,18 +200,6 @@ def _find_clones(
                 f'cannot {verb} package type "{package_type}": none cloned in {root.resolve()}'
             )
     return list(targets)
-
-
-def _update(verb: str, done: str, action: Callable[[Path], bool], targets: list[Path]) -> None:
-    """Run an action on every clone, carrying on past failures and reporting them at the end."""
-    failed = []
-    for path in targets:
-        output.info(f"{verb.capitalize()} {path}")
-        if not action(path):
-            failed.append(path)
-    output.info(f"{done} {len(targets) - len(failed)} of {len(targets)} repositories.")
-    if failed:
-        raise CktError(f"cannot {verb} {', '.join(map(str, failed))}")
 
 
 def _split_types(packages: str | None) -> list[str] | None:
