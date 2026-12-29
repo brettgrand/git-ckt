@@ -8,6 +8,7 @@ from typing import Annotated
 import typer
 
 from git_ckt import git, output
+from git_ckt.commands import status as tree_status
 from git_ckt.commands.common import (
     MAINLINE,
     UPSTREAM_DIRECTORY,
@@ -44,8 +45,8 @@ ClonedKernels = Annotated[
     list[str] | None,
     typer.Argument(
         metavar="kernels",
-        help='Kernels to update. The leading "linux-" is optional. '
-        "Updates every cloned kernel if omitted.",
+        help='Cloned kernels to act on. The leading "linux-" is optional. '
+        "Acts on all of them if omitted.",
     ),
 ]
 ClonedPackages = Annotated[
@@ -53,8 +54,7 @@ ClonedPackages = Annotated[
     typer.Option(
         "--packages",
         metavar="TYPE,...",
-        help='Package types to update, e.g. "linux,meta,snaps". '
-        "Updates every cloned package if omitted.",
+        help='Package types to act on, e.g. "linux,meta,snaps". Acts on all of them if omitted.',
     ),
 ]
 ClonedPath = Annotated[
@@ -224,6 +224,52 @@ def derive(
     if name in series.sources:
         raise CktError(f"cannot create {name}: already a kernel in {series.codename}")
     create_derived(parent_path, root / name / MAIN_TYPE, origin=origin)
+
+
+@app.command()
+def status(
+    series_name: SeriesName,
+    kernels: ClonedKernels = None,
+    packages: ClonedPackages = None,
+    output_path: ClonedPath = None,
+    no_headers: Annotated[
+        bool, typer.Option("--no-headers", help="Leave out the column headers.")
+    ] = False,
+    series_file: SeriesFile = None,
+) -> None:
+    """Show the state of cloned and derived kernels.
+
+    AHEAD and BEHIND compare with the upstream branch, as of the last fetch.
+    CHANGES counts changed and untracked files. SHARES is the tree whose objects
+    are used, which has to stay in place.
+
+    NOTES can be: "derived", not a kernel in the series; "shared", other trees
+    listed here depend on it; "maybe-shared", trees elsewhere may depend on it;
+    "unpushed", has commits that are in no remote branch; "stashes", has stashed
+    changes; "broken", the tree it shares with is gone.
+    """
+    series = _load_series(series_name, series_file)
+    root = output_path or _default_root(series_name, series)
+    types = split_list(packages) if packages is not None else None
+    all_trees = list(tree_status.find_trees(root))
+    trees = all_trees
+    if kernels:
+        cloned = {tree.relative_to(root).parts[0] for tree in all_trees}
+        wanted = set()
+        for name in kernels:
+            matches = [n for n in (name, f"linux-{name}") if n in cloned]
+            if not matches:
+                raise CktError(f'cannot find kernel "{name}" in {root.resolve()}')
+            wanted.add(matches[0])
+        trees = [tree for tree in trees if tree.relative_to(root).parts[0] in wanted]
+    if types is not None:
+        trees = [tree for tree in trees if tree.relative_to(root).parts[1] in types]
+    output.table(
+        tree_status.HEADERS,
+        tree_status.describe(root, trees, all_trees, series),
+        show_headers=not no_headers,
+        empty=f"No matching trees in {root.resolve()}.",
+    )
 
 
 def _find_clones(

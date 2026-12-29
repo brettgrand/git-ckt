@@ -3,6 +3,7 @@
 import shlex
 import subprocess
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from git_ckt import output
@@ -111,6 +112,56 @@ def can_reference(path: Path) -> bool:
     return (path / ".git").is_dir() and run(
         "rev-parse", "--is-shallow-repository", cwd=path
     ) == "false"
+
+
+@dataclass
+class Status:
+    branch: str = ""
+    ahead: int | None = None
+    behind: int | None = None
+    """Relative to the upstream branch, as of the last fetch. None without one."""
+    changes: int = 0
+    """Files that are changed or untracked."""
+    stashes: int = 0
+
+
+def status(path: Path) -> Status:
+    result = Status()
+    # Without optional locks, this does not even update the index.
+    command = ("--no-optional-locks", "status", "--porcelain=v2", "--branch", "--show-stash")
+    for line in run(*command, cwd=path).splitlines():
+        match line.split(" "):
+            case ["#", "branch.head", branch]:
+                result.branch = branch
+            case ["#", "branch.ab", ahead, behind]:
+                result.ahead, result.behind = int(ahead[1:]), int(behind[1:])
+            case ["#", "stash", count]:
+                result.stashes = int(count)
+            case ["#", *_]:
+                pass
+            case _:
+                result.changes += 1
+    return result
+
+
+def has_unpushed_commits(path: Path) -> bool:
+    """Whether a local branch has commits that are in no remote branch, as of the last fetch."""
+    return bool(run("rev-list", "--max-count=1", "--branches", "--not", "--remotes", cwd=path))
+
+
+def lenders(path: Path) -> list[Path]:
+    """Return the repositories whose objects the one at path borrows."""
+    objects = path / ".git/objects"
+    try:
+        lines = (objects / "info/alternates").read_text().splitlines()
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    # Relative paths are relative to the object directory.
+    return [
+        Path((objects / line).resolve().as_posix().removesuffix("/.git/objects"))
+        for line in lines
+        if line and not line.startswith("#")
+    ]
 
 
 def borrows_objects(path: Path) -> bool:

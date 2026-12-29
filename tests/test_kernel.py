@@ -451,3 +451,102 @@ def test_derive_twice(update, linux):
     code, _, err = update("derive", "resolute", "linux", "new")
     assert code == 1
     assert "resolute/linux-new/linux: already exists" in err
+
+
+@pytest.fixture
+def status(update):
+    """Run kernel status and return its rows by tree, checking the exit code."""
+
+    def invoke(*args, name="resolute"):
+        code, out, _ = update("status", name, *args, "--no-headers")
+        assert code == 0
+        return {row[0]: row[1:] for row in map(str.split, out.splitlines())}
+
+    return invoke
+
+
+def test_status(status, update, clone, linux, tmp_path):
+    clone("resolute", "linux", "amd-embedded")
+    update("derive", "resolute", "linux", "new")
+    root = tmp_path / "cwd/resolute"
+    commit(root / "linux/meta", "mine")
+    commit(tmp_path / "remotes/snaps", "new")
+    git.run("fetch", cwd=root / "linux/snaps/pi-kernel")
+    (root / "linux-new/linux/untracked file").touch()
+    assert status() == {
+        "linux/linux": ["master-next", "0", "0", "0", "-", "shared"],
+        "linux/meta": ["main", "1", "0", "0", "-", "unpushed"],
+        "linux/snaps/pc-kernel": ["master-next", "0", "0", "0", "-", "-"],
+        "linux/snaps/pi-kernel": ["main", "0", "1", "0", "-", "-"],
+        "linux-amd-embedded/linux": ["master-next", "0", "0", "0", "linux/linux", "-"],
+        "linux-new/linux": ["master-next", "-", "-", "1", "linux/linux", "derived"],
+    }
+
+
+def test_status_filters(status, update, clone, linux, tmp_path, monkeypatch):
+    clone("resolute", "linux", "amd-embedded")
+    update("derive", "resolute", "linux", "new")
+    assert list(status("new", "amd-embedded")) == ["linux-amd-embedded/linux", "linux-new/linux"]
+    assert list(status("linux", "--packages", "meta,snaps")) == [
+        "linux/meta",
+        "linux/snaps/pc-kernel",
+        "linux/snaps/pi-kernel",
+    ]
+    # Still marked as shared if the borrower is filtered out.
+    assert status("linux", "--packages", "linux")["linux/linux"][-1] == "shared"
+    monkeypatch.chdir(tmp_path / "cwd/resolute")
+    assert list(status("new", name=".")) == ["linux-new/linux"]
+    code, _, err = update("status", ".", "bogus")
+    assert code == 1
+    assert 'cannot find kernel "bogus"' in err
+
+
+def test_status_notes(status, update, linux, tmp_path):
+    (linux / "file").write_text("x")
+    git.run("add", "file", cwd=linux)
+    git.run(*IDENTITY, "stash", cwd=linux)
+    git.run("checkout", "--detach", cwd=linux)
+    git.run("config", "gc.pruneExpire", "never", cwd=linux)
+    row = ["(detached)", "-", "-", "0", "-", "maybe-shared,stashes"]
+    assert status()["linux/linux"] == row
+
+    update("derive", "resolute", "linux", "new")
+    linux.rename(tmp_path / "moved")
+    row = ["-", "-", "-", "-", "linux/linux", "derived,broken"]
+    assert status() == {"linux-new/linux": row}
+
+
+def test_status_shows_trees_outside_the_series(status, linux, tmp_path, monkeypatch):
+    git.borrow_objects(linux, tmp_path / "remotes/amd")
+    assert status()["linux/linux"][4] == str(tmp_path / "remotes/amd")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert status()["linux/linux"][4] == "~/remotes/amd"
+
+
+def test_status_changes_nothing(status, linux):
+    def snapshot():
+        return {p: p.stat().st_mtime_ns for p in linux.rglob("*")}
+
+    before = snapshot()
+    status()
+    assert snapshot() == before
+
+
+def test_status_table(update, linux, monkeypatch):
+    out = update("status", "resolute")[1]
+    assert out == (
+        "TREE         BRANCH       AHEAD  BEHIND  CHANGES  SHARES  NOTES\n"
+        "linux/linux  master-next  0      0       0        -       -\n"
+    )
+
+
+def test_status_without_clones(update, monkeypatch):
+    # Scripts always get the headers, and people get a message.
+    assert update("status", "resolute")[:2] == (
+        0,
+        "TREE  BRANCH  AHEAD  BEHIND  CHANGES  SHARES  NOTES\n",
+    )
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    code, out, err = update("status", "resolute")
+    assert (code, out) == (0, "")
+    assert "No matching trees in" in err

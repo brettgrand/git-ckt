@@ -3,6 +3,9 @@
 Command results belong on stdout: print those with typer.echo().
 """
 
+import os
+import sys
+from collections.abc import Iterable, Sequence
 from enum import StrEnum
 
 import typer
@@ -58,3 +61,30 @@ def debug(text: str) -> None:
 
 def trace(text: str) -> None:
     _message(Verbosity.TRACE, f"trace: {text}")
+
+
+def table(
+    headers: Sequence[str],
+    rows: Iterable[Sequence[str]],
+    *,
+    show_headers: bool = True,
+    empty: str,
+) -> None:
+    """Print a table to stdout, or a message to stderr if it has no rows."""
+    rows = list(rows)
+    if not rows and sys.stdout.isatty():
+        info(empty)
+        return
+    widths = [max(map(len, column)) for column in zip(headers, *rows, strict=True)]
+
+    def line(cells: Sequence[str]) -> str:
+        padded = (cell.ljust(width) for cell, width in zip(cells, widths, strict=True))
+        return "  ".join(padded).rstrip()
+
+    if show_headers:
+        # typer.echo() drops the style if stdout is not a terminal.
+        typer.echo(
+            line(headers) if os.environ.get("NO_COLOR") else typer.style(line(headers), bold=True)
+        )
+    for row in rows:
+        typer.echo(line(row))

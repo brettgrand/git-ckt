@@ -70,6 +70,31 @@ unchanged. A failure in one repository does not stop the others.
 
 If you cloned with `--output <path>`, give the same path here.
 
+### Checking the state of clones
+
+    git ckt kernel status <series> [<kernel>...] [--packages <type>,...] [--output <path>]
+
+This lists the trees in a series directory, including derived kernels:
+
+    TREE                    BRANCH       AHEAD  BEHIND  CHANGES  SHARES       NOTES
+    linux/linux             master-next  0      12      0        -            shared
+    linux-new-kernel/linux  master-next  -      -       3        linux/linux  derived,unpushed
+
+- `AHEAD` and `BEHIND` compare with the upstream branch as of the last fetch.
+- `CHANGES` counts changed and untracked files.
+- `SHARES` is the tree whose [objects are shared](#shared-objects).
+- `NOTES`:
+  - `derived`: not a kernel in the series.
+  - `shared`: other trees in the series directory depend on it, so do not move or
+    delete it.
+  - `maybe-shared`: it has been shared with a tree somewhere else, which may still
+    depend on it.
+  - `unpushed`: has commits on local branches that are in no remote branch.
+  - `stashes`: has stashed changes.
+  - `broken`: the tree it shares with is gone.
+
+Nothing is fetched or changed. Use `--no-headers` in scripts.
+
 ### Starting a new kernel
 
     git ckt kernel derive <series> <parent> <name> [--origin <url>] [--output <path>]
