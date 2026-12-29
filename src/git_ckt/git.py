@@ -118,9 +118,24 @@ def borrows_objects(path: Path) -> bool:
     return (path / ".git/objects/info/alternates").exists()
 
 
+def borrow_objects(path: Path, reference: Path) -> None:
+    """Make the repository at path use the objects of another one."""
+    objects = run("rev-parse", "--path-format=absolute", "--git-path", "objects", cwd=reference)
+    (path / ".git/objects/info/alternates").write_text(f"{objects}\n")
+
+
 def keep_unreachable_objects(path: Path) -> None:
     """Stop automatic gc from deleting objects that other clones may borrow."""
-    run("config", "gc.pruneExpire", "never", cwd=path)
+    if ("gc.pruneexpire", "never") not in local_config(path):
+        run("config", "gc.pruneExpire", "never", cwd=path)
+
+
+def local_config(path: Path) -> list[tuple[str, str]]:
+    """Return the settings of a repository itself, without global ones."""
+    entries = run("config", "--local", "--list", "--null", cwd=path).split("\0")
+    # A setting without a value has no newline, and means true.
+    pairs = [entry.partition("\n") for entry in entries if entry]
+    return [(key, value if newline else "true") for key, newline, value in pairs]
 
 
 def toplevel() -> Path:

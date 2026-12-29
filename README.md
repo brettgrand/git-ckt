@@ -99,6 +99,30 @@ Later pulls stay limited to those. Use `git remote set-branches --add origin
 repository is given. `push` pushes the branch that is checked out, over SSH to
 `gitolite.kernel.org`, which needs a kernel.org account.
 
+### Deriving a new tree
+
+    git ckt derive <parent> <path> [--origin <url> | --keep-remotes]
+
+This creates a repository at `<path>` to start a new project in, without cloning
+a whole tree again. It shares the objects of `<parent>`, any existing clone:
+
+    git ckt derive resolute/linux/linux ~/work/my-kernel --origin git@example.com:me/my-kernel
+
+The new repository starts at the commit and branch that are checked out in the
+parent, and has the same tags. Uncommitted changes and other local branches stay
+in the parent. From then on the two are separate, except for the
+[shared objects](#shared-objects).
+
+`origin` is the repository of the new project. Without `--origin`, add it later
+with `git remote add origin <url>`. Push the first time with
+`git push -u origin <branch>`.
+
+The `origin` of the parent becomes the remote `parent`. Use it to follow the
+parent, for example with `git fetch parent`. Pushing to it is disabled.
+
+Use `--keep-remotes` to work on the same project as the parent instead, with the
+same remotes and upstream branch.
+
 ### Shared objects
 
 Kernel trees are large, so a new clone shares the objects of a related one that
